@@ -1,0 +1,55 @@
+-- ============================================================================
+-- PROPOSED / NOT ENABLED — Required Automatic Tombstone Reconciliation Schedule
+-- Execute ONLY after Phase 12.6.6 approval, Migration 006 application, and
+-- Edge Function deployment (`cloudinary-verify-asset` + `TOMBSTONE_RECONCILE_SECRET`).
+--
+-- Security & Runtime Notes (SEC-06):
+--   1. `pg_net` functions reside in schema `net` (`net.http_post`), NOT `extensions`.
+--   2. Vault stores ONLY:
+--        - `ksa_project_url` (`https://vztdgecraxzzlkadboxy.supabase.co`)
+--        - `ksa_tombstone_reconcile_secret` (narrow-scope secret matching `TOMBSTONE_RECONCILE_SECRET`)
+--        - `ksa_publishable_key` (optional non-secret apikey header if API gateway requires it)
+--      `service_role` secret key is NEVER stored in SQL cron commands or Vault.
+--   3. SQL pre-check skips `net.http_post` (and Cloudinary Admin API calls) whenever no
+--      tombstones are due for processing (`next_retry_at <= clock_timestamp()` and unlocked).
+-- ============================================================================
+
+-- Step 1: Enable pg_cron & pg_net in Supabase SQL Editor (after approval)
+-- CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
+-- CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;
+-- GRANT USAGE ON SCHEMA net TO service_role;
+-- GRANT EXECUTE ON FUNCTION net.http_post(text, jsonb, jsonb, jsonb, integer) TO service_role;
+
+-- Step 2: Set narrow Edge secret `TOMBSTONE_RECONCILE_SECRET` via Supabase CLI:
+--   npx supabase secrets set TOMBSTONE_RECONCILE_SECRET=<random-32-byte-hex>
+--   And store matching values in Supabase Vault:
+-- SELECT vault.create_secret('https://vztdgecraxzzlkadboxy.supabase.co', 'ksa_project_url');
+-- SELECT vault.create_secret('<SAME_RANDOM_32_BYTE_HEX>', 'ksa_tombstone_reconcile_secret');
+-- SELECT vault.create_secret('<VITE_SUPABASE_PUBLISHABLE_KEY>', 'ksa_publishable_key');
+
+-- Step 3: Schedule bounded automatic sweep every 10 minutes
+-- SELECT cron.schedule(
+--   'ksa-reconcile-deleted-tombstones',
+--   '*/10 * * * *',
+--   $$
+--   SELECT net.http_post(
+--     url := (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'ksa_project_url')
+--            || '/functions/v1/cloudinary-verify-asset',
+--     body := jsonb_build_object('action', 'reconcile_deleted_tombstones'),
+--     params := '{}'::jsonb,
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'apikey', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'ksa_publishable_key'),
+--       'x-ksa-cron-secret', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'ksa_tombstone_reconcile_secret')
+--     ),
+--     timeout_milliseconds := 10000
+--   )
+--   WHERE EXISTS (
+--     SELECT 1
+--     FROM public.deleted_project_tombstones AS dt
+--     WHERE dt.status IN ('pending_reconcile', 'reconcile_failed')
+--       AND dt.next_retry_at <= pg_catalog.clock_timestamp()
+--       AND (dt.reconcile_lease_expires_at IS NULL OR dt.reconcile_lease_expires_at <= pg_catalog.clock_timestamp())
+--   );
+--   $$
+-- );

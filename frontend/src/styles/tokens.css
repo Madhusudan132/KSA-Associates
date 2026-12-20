@@ -1,0 +1,25 @@
+:root {
+  /* Core Palette */
+  --ksa-bg-primary: #000000;
+  --ksa-bg-secondary: #151515;
+  --ksa-accent: #EC963D;
+  --ksa-text-primary: #ECECE8;
+  --ksa-text-secondary: #969696;
+  --ksa-border: #292929;
+
+  /* Typography */
+  --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-body: 'Manrope', system-ui, -apple-system, sans-serif;
+
+  /* Layout & Architectural Rhythm */
+  --ksa-nav-height: 80px;
+  --ksa-container-max: 1440px;
+  --ksa-gutter: clamp(1.25rem, 3vw, 3.5rem);
+  --ksa-section-space: clamp(5rem, 9vw, 8.5rem);
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --ksa-nav-height: 92px;
+  }
+}

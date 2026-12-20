@@ -1,0 +1,76 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+dist-ssr/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Logs & caches
+logs/
+*.log
+npm-debug.log*
+.vite/
+.eslintcache
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Large editable Blender source files & generated texture cache (excluded from git & deploy)
+*.blend
+*.blend1
+*.blend2
+assets/blender/
+backups/
+verification/
+
+# Python virtual environment, bytecode, and database credentials
+.db-verification/
+__pycache__/
+*.pyc
+*.pyo
+.pgpass
+*.pgpass
+*.pem
+*.crt
+*.key
+*.secret*
+db-verification/recovery_manifest_*.json
+
+# Additional environment and credential protection
+.env.*
+!.env.example
+!.env.*.example
+*.pfx
+*.p12
+*.credentials.json
+credentials.json
+secrets.json
+service-account*.json
+
+# Supabase CLI local metadata and caches
+supabase/.temp/
+supabase/.branches/
+
+# Additional Python environments
+.venv/
+venv/
+.pytest_cache/
+
+# Database dumps
+*.dump
+*.backup
+*.sql.gz
+
+# Generated archives
+*.zip
+
+# Nested Supabase CLI metadata
+**/supabase/.temp/
+**/supabase/.branches/

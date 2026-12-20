@@ -1,0 +1,91 @@
+import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import { buildWhatsAppUrl, contactConfig, siteConfig } from '../../config/siteConfig'
+import { WhatsAppIcon } from './ContactIcons'
+
+export default function WhatsAppButton() {
+  const location = useLocation()
+  const isHomePage = location.pathname === '/'
+  const [heroActive, setHeroActive] = useState(isHomePage)
+
+  const whatsappHref = buildWhatsAppUrl(
+    contactConfig.whatsappNumber,
+    contactConfig.whatsappPrefilledMessage,
+    contactConfig.isPlaceholder
+  )
+  const isDisabled = Boolean(contactConfig.isPlaceholder || !whatsappHref)
+
+  useEffect(() => {
+    if (!isHomePage || typeof window === 'undefined') return undefined
+
+    const heroEl = document.getElementById('hero')
+    if (!heroEl || typeof IntersectionObserver === 'undefined') {
+      return undefined
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setHeroActive(Boolean(entry?.isIntersecting))
+      },
+      { threshold: 0.08 }
+    )
+
+    observer.observe(heroEl)
+    return () => observer.disconnect()
+  }, [isHomePage])
+
+  const hiddenDuringExhibition = isHomePage && heroActive
+
+  const sharedWrapperClasses = `fixed bottom-5 right-5 z-30 w-14 h-14 transition-all duration-300 ease-out motion-reduce:transition-none ${
+    hiddenDuringExhibition
+      ? 'opacity-0 translate-y-3 pointer-events-none motion-reduce:translate-y-0'
+      : 'opacity-100 translate-y-0 pointer-events-auto'
+  }`
+
+  const circleBaseClasses =
+    'relative w-14 h-14 rounded-full bg-[#25D366] text-white inline-flex items-center justify-center shadow-[0_0_24px_rgba(37,211,102,0.55),0_8px_20px_rgba(0,0,0,0.45)] transition-transform duration-300 ease-out hover:scale-110 motion-reduce:transition-none motion-reduce:hover:scale-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#25D366]'
+
+  const glowHalo = (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute -inset-1.5 rounded-full bg-[#25D366]/35 blur-md motion-safe:animate-pulse motion-reduce:animate-none"
+    />
+  )
+
+  if (isDisabled) {
+    return (
+      <div className={sharedWrapperClasses}>
+        {glowHalo}
+        <button
+          type="button"
+          disabled
+          aria-disabled="true"
+          aria-hidden={hiddenDuringExhibition}
+          tabIndex={-1}
+          title="WhatsApp contact is not configured yet"
+          aria-label={`WhatsApp contact for ${siteConfig.brand.shortName} is not configured`}
+          className={`${circleBaseClasses} cursor-not-allowed`}
+        >
+          <WhatsAppIcon size={28} strokeWidth={1.9} className="text-white" />
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className={sharedWrapperClasses}>
+      {glowHalo}
+      <a
+        href={whatsappHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`Chat with ${siteConfig.brand.shortName} on WhatsApp`}
+        tabIndex={hiddenDuringExhibition ? -1 : 0}
+        aria-hidden={hiddenDuringExhibition}
+        className={`${circleBaseClasses} cursor-pointer`}
+      >
+        <WhatsAppIcon size={28} strokeWidth={1.9} className="text-white" />
+      </a>
+    </div>
+  )
+}
