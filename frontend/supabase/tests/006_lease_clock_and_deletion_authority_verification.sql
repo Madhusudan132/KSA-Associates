@@ -451,6 +451,87 @@ BEGIN
   IF v_err_caught <> '42501' THEN RAISE EXCEPTION 'Non-admin was not rejected with 42501!'; END IF;
 
   RAISE NOTICE 'ALL Migration 006 Phase 12.6.7 SEC-01..10 SQL verification checks PASSED.';
+
+  -- 9. SEC-17a (I1) Media Deletion Authority & SEC-17c (I2) Registration Recovery contract checks
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
+  -- Unauthorized caller cannot execute media deletion authority RPCs
+  v_err_caught := '';
+  BEGIN
+    PERFORM public.acquire_media_deletion_op(v_proj2_id, gen_random_uuid(), gen_random_uuid(), v_admin_id, 90);
+  EXCEPTION WHEN SQLSTATE '42501' THEN v_err_caught := SQLSTATE;
+  END;
+  IF v_err_caught <> '42501' THEN RAISE EXCEPTION 'Authenticated caller bypassed acquire_media_deletion_op ACL!'; END IF;
+
+  -- Unauthorized caller cannot execute registration recovery RPCs
+  v_err_caught := '';
+  BEGIN
+    PERFORM public.acquire_project_upload_registration_recovery(v_proj2_id, gen_random_uuid(), gen_random_uuid(), v_admin_id, 90);
+  EXCEPTION WHEN SQLSTATE '42501' THEN v_err_caught := SQLSTATE;
+  END;
+  IF v_err_caught <> '42501' THEN RAISE EXCEPTION 'Authenticated caller bypassed acquire_project_upload_registration_recovery ACL!'; END IF;
+
+  -- Legacy abort RPC must remain locked down (SEC-10)
+  v_err_caught := '';
+  BEGIN
+    PERFORM public.abort_unstarted_project_publication_op(v_proj2_id, gen_random_uuid(), 'test');
+  EXCEPTION WHEN SQLSTATE '42501' THEN v_err_caught := SQLSTATE;
+  END;
+  IF v_err_caught <> '42501' THEN RAISE EXCEPTION 'Legacy abort RPC was not locked down with 42501!'; END IF;
+
+  -- Service-role verification of SEC-17a/c tables and indexes
+  RESET ROLE;
+  IF to_regclass('public.media_deletion_ops') IS NULL THEN
+    RAISE EXCEPTION 'public.media_deletion_ops table missing!';
+  END IF;
+  IF to_regclass('public.uq_media_deletion_active_per_project') IS NULL THEN
+    RAISE EXCEPTION 'uq_media_deletion_active_per_project unique index missing!';
+  END IF;
+
+  -- 10. SEC-17b (I3) & SEC-17d (I4) tables, unique indexes & ACL rejection checks
+  IF to_regclass('public.retired_asset_cleanup_ops') IS NULL THEN
+    RAISE EXCEPTION 'public.retired_asset_cleanup_ops table missing!';
+  END IF;
+  IF to_regclass('public.uq_retired_asset_cleanup_active_public_id') IS NULL
+     OR to_regclass('public.uq_retired_asset_cleanup_active_asset_id') IS NULL THEN
+    RAISE EXCEPTION 'retired_asset_cleanup_ops unique active indexes missing!';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
+  v_err_caught := '';
+  BEGIN
+    PERFORM public.acquire_media_deletion_recovery_op(v_proj2_id, gen_random_uuid(), gen_random_uuid(), v_admin_id, 90);
+  EXCEPTION WHEN SQLSTATE '42501' THEN v_err_caught := SQLSTATE;
+  END;
+  IF v_err_caught <> '42501' THEN RAISE EXCEPTION 'Authenticated caller bypassed acquire_media_deletion_recovery_op ACL!'; END IF;
+
+  v_err_caught := '';
+  BEGIN
+    PERFORM public.acquire_retired_asset_cleanup_op(v_proj2_id, gen_random_uuid(), v_admin_id, 'asset-x', 'ksa/projects/' || v_proj2_id::text || '/draft/x', 'image', 'authenticated', 1, NULL, 90);
+  EXCEPTION WHEN SQLSTATE '42501' THEN v_err_caught := SQLSTATE;
+  END;
+  IF v_err_caught <> '42501' THEN RAISE EXCEPTION 'Authenticated caller bypassed acquire_retired_asset_cleanup_op ACL!'; END IF;
+
+  -- 11. I5 (SEC-10/11) publication recovery ACL rejection checks
+  v_err_caught := '';
+  BEGIN
+    PERFORM public.cancel_expired_unstarted_project_publication_op(v_proj2_id, gen_random_uuid(), v_admin_id, 'test');
+  EXCEPTION WHEN SQLSTATE '42501' THEN v_err_caught := SQLSTATE;
+  END;
+  IF v_err_caught <> '42501' THEN RAISE EXCEPTION 'Authenticated caller bypassed cancel_expired_unstarted_project_publication_op ACL!'; END IF;
+
+  v_err_caught := '';
+  BEGIN
+    PERFORM public.acquire_project_publication_recovery_op(v_proj2_id, gen_random_uuid(), v_admin_id, 90);
+  EXCEPTION WHEN SQLSTATE '42501' THEN v_err_caught := SQLSTATE;
+  END;
+  IF v_err_caught <> '42501' THEN RAISE EXCEPTION 'Authenticated caller bypassed acquire_project_publication_recovery_op ACL!'; END IF;
+
+  RAISE NOTICE 'ALL Migration 006 Phase 12.7.1 I1..I5 SEC-10..17d SQL verification checks PASSED.';
 END
 $$;
 

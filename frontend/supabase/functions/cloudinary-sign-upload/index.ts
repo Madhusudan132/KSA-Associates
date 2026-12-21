@@ -227,6 +227,18 @@ Deno.serve(async (req: Request) => {
     )
   }
 
+  if (reserveData?.reserved !== true ||
+      !UUID_REGEX.test(String(reserveData?.authorizationId || '')) ||
+      reserveData?.projectId !== pidLower ||
+      reserveData?.publicId !== publicId ||
+      reserveData?.publicationStatus !== projectRow.publication_status ||
+      reserveData?.publicationGeneration !== Number(projectRow.publication_generation) ||
+      typeof reserveData?.signatureExpiresAt !== 'string' ||
+      !Number.isFinite(Date.parse(reserveData.signatureExpiresAt)) ||
+      Date.parse(reserveData.signatureExpiresAt) <= Date.now()) {
+    return jsonResponse({ error: 'Upload reservation confirmation failed.' }, 409)
+  }
+
   const signedParams: Record<string, string | number> = {
     allowed_formats: allowedFormats,
     overwrite: 'false',

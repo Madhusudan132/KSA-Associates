@@ -1,7 +1,7 @@
 import {
   ALLOWED_IMAGE_FORMATS,
-  ALLOWED_MEDIA_TYPES,
   ALLOWED_VIDEO_FORMATS,
+  ALLOWED_MEDIA_TYPES,
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
   UUID_REGEX,
@@ -16,7 +16,6 @@ import {
   handleCors,
   isOwnedProjectPublicId,
   jsonResponse,
-  listAllCloudinaryBucketResources,
   mergeRetiredPublicIds,
   requireActiveAdmin,
   sanitizeDbError,
@@ -112,42 +111,66 @@ function buildRetiredPublicUrlsForRow(row: Record<string, unknown>) {
   return urls
 }
 
+
 async function assertOperationLeaseHeld(
   userClient: NonNullable<Awaited<ReturnType<typeof requireActiveAdmin>>['auth']>['userClient'],
+  serviceClient: NonNullable<NonNullable<Awaited<ReturnType<typeof requireActiveAdmin>>['auth']>['serviceClient']>,
+  adminUserId: string,
   projectId: string,
   operationId: string
 ): Promise<{ held: boolean; error: string }> {
-  const res = await assertOperationLeaseWithMargin(userClient, projectId, operationId)
-  return { held: res.held, error: res.error }
+  const res = await assertOperationLeaseWithMargin(
+    userClient,
+    projectId,
+    operationId
+  )
+
+  if (!res.held) {
+    return { held: false, error: res.error }
+  }
+
+  try {
+    const { data, error } = await serviceClient.rpc(
+      'authorize_project_publication_mutation',
+      {
+        p_project_id: projectId,
+        p_operation_id: operationId,
+        p_admin_user_id: adminUserId,
+      }
+    )
+
+    if (
+      error ||
+      data?.authorized !== true ||
+      data?.projectId !== projectId ||
+      data?.operationId !== operationId ||
+      typeof data?.mutationAuthorizedAt !== 'string' ||
+      !Number.isFinite(Date.parse(data.mutationAuthorizedAt)) ||
+      typeof data?.remainingSeconds !== 'number' ||
+      !Number.isFinite(data.remainingSeconds) ||
+      data.remainingSeconds <= 20
+    ) {
+      return {
+        held: false,
+        error: 'Trusted publication mutation authorization failed.',
+      }
+    }
+
+    return { held: true, error: '' }
+  } catch {
+    return {
+      held: false,
+      error: 'Publication mutation authorization unavailable.',
+    }
+  }
 }
 
-async function isAssetAlreadyOwnedInDatabase(
-  userClient: NonNullable<Awaited<ReturnType<typeof requireActiveAdmin>>['auth']>['userClient'],
-  publicId: string,
-  draftPublicId: string,
-  assetId: string | null
-): Promise<boolean> {
-  const checks = [
-    userClient
-      .from('project_media')
-      .select('id', { count: 'exact', head: true })
-      .or(`cloudinary_public_id.eq.${publicId},draft_cloudinary_public_id.eq.${draftPublicId}`),
-  ]
-  if (assetId) {
-    checks.push(
-      userClient
-        .from('project_media')
-        .select('id', { count: 'exact', head: true })
-        .eq('cloudinary_asset_id', assetId)
-    )
-  }
-  const results = await Promise.all(checks)
-  return results.some((r) => !r.error && (r.count ?? 0) > 0)
-}
 
 async function compensateGenerationToAuthenticated(
   env: CloudinaryEnv,
   userClient: NonNullable<Awaited<ReturnType<typeof requireActiveAdmin>>['auth']>['userClient'],
+  serviceClient: NonNullable<NonNullable<Awaited<ReturnType<typeof requireActiveAdmin>>['auth']>['serviceClient']>,
+  adminUserId: string,
   projectId: string,
   operationId: string,
   mediaRows: Array<Record<string, unknown>>,
@@ -193,7 +216,13 @@ async function compensateGenerationToAuthenticated(
     }
 
     if (located.publicId !== draftPublicId || located.deliveryType !== 'authenticated') {
-      const lease = await assertOperationLeaseHeld(userClient, projectId, operationId)
+const lease = await assertOperationLeaseHeld(
+  userClient,
+  serviceClient,
+  adminUserId,
+  projectId,
+  operationId
+)
       if (!lease.held) {
         fencedDuringCompensation = true
         failedCompensations.push({
@@ -480,8 +509,6 @@ Deno.serve(async (req: Request) => {
       const version = Number(body.version)
       const cloudinarySignature =
         typeof body.cloudinarySignature === 'string' ? body.cloudinarySignature.trim() : ''
-      const mediaType = typeof body.mediaType === 'string' ? body.mediaType.trim() : 'Image'
-      const resourceType: 'image' | 'video' = mediaType === 'Video' ? 'video' : 'image'
       const { data: tombstone } = await auth.userClient
         .from('deleted_project_tombstones')
         .select('project_id')
@@ -496,23 +523,10 @@ Deno.serve(async (req: Request) => {
         cloudinarySignature &&
         (await verifyCloudinaryResponseSignature(publicId, Math.round(version), cloudinarySignature, env.apiSecret))
       ) {
-        const ownedElsewhere = await isAssetAlreadyOwnedInDatabase(
-          auth.userClient,
-          publicId,
-          publicId,
-          null
-        )
-        if (!ownedElsewhere) {
-          for (const dtype of ['authenticated', 'upload'] as const) {
-            await cloudinarySignedUploadCall(env, resourceType, 'destroy', {
-              public_id: publicId,
-              type: dtype,
-              invalidate: true,
-            }).catch(() => {})
-          }
-        }
+ // SEC-15: Late uploads must not be destroyed by this request.
+// Preserve the asset for controlled tombstone reconciliation.
         return jsonResponse(
-          { error: 'Target project was already deleted; late uploaded asset was rejected and cleaned up.' },
+          { error: 'Target project was already deleted; late uploaded asset was rejected.' },
           404
         )
       }
@@ -594,7 +608,7 @@ Deno.serve(async (req: Request) => {
     const expectedDeliveryType: 'authenticated' | 'upload' =
       projectRow.publication_status === 'Published' ? 'upload' : 'authenticated'
 
-    if (!Number.isFinite(version) || version <= 0 || !cloudinarySignature) {
+    if (!Number.isSafeInteger(version) || version <= 0 || !cloudinarySignature) {
       return jsonResponse({ error: 'Missing Cloudinary upload verification signature.' }, 400)
     }
 
@@ -611,360 +625,66 @@ Deno.serve(async (req: Request) => {
       )
     }
 
-    const lookup = await resolveCloudinaryResourceCandidates(env, resourceType, [
-      { publicId, deliveryType: expectedDeliveryType },
-      {
-        publicId,
-        deliveryType: expectedDeliveryType === 'authenticated' ? 'upload' : 'authenticated',
-      },
-    ])
-
-    if (!lookup.found || !lookup.data) {
-      return jsonResponse(
-        { error: 'Uploaded asset could not be verified on Cloudinary.' },
-        404
-      )
+    if (replaceMediaId && !UUID_REGEX.test(replaceMediaId)) {
+      return jsonResponse({ error: 'Valid replacement media UUID required.' }, 400)
     }
-
-    const actualType = String(lookup.data.type || lookup.deliveryType) as 'authenticated' | 'upload'
-    const actualFormat = String(lookup.data.format || '').toLowerCase()
-    const actualBytes = Number(lookup.data.bytes)
-    const actualWidth = Number(lookup.data.width) > 0 ? Math.round(Number(lookup.data.width)) : null
-    const actualHeight =
-      Number(lookup.data.height) > 0 ? Math.round(Number(lookup.data.height)) : null
-    const actualDuration =
-      Number(lookup.data.duration) >= 0 ? Number(lookup.data.duration) : null
-    const actualAssetId =
-      typeof lookup.data.asset_id === 'string' && lookup.data.asset_id.trim()
-        ? lookup.data.asset_id.trim()
-        : null
-    const actualVersion =
-      Number(lookup.data.version) > 0 ? Math.round(Number(lookup.data.version)) : Math.round(version)
-
-    const draftPublicId = deriveDraftPublicId(
-      projectId,
-      publicId,
-      typeof body.draftPublicId === 'string' ? body.draftPublicId : null,
-      ''
-    )
-
-    const validFormat = isVideo
-      ? ALLOWED_VIDEO_FORMATS.has(actualFormat)
-      : ALLOWED_IMAGE_FORMATS.has(actualFormat)
-    const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES
-
-    const actualResourceType =
-      typeof lookup.data.resource_type === 'string' ? lookup.data.resource_type.toLowerCase() : resourceType
-    if (actualResourceType !== resourceType || !validFormat || !Number.isFinite(actualBytes) || actualBytes <= 0 || actualBytes > maxBytes) {
-      // Never destroy an asset identity already belonging to a saved gallery row
-      const ownedInDb = await isAssetAlreadyOwnedInDatabase(
-        auth.userClient,
-        publicId,
-        draftPublicId,
-        actualAssetId
-      )
-      if (ownedInDb) {
-        return jsonResponse(
-          { error: 'Asset identity already belongs to a saved gallery item and was preserved.' },
-          409
-        )
-      }
-      await cloudinarySignedUploadCall(env, resourceType, 'destroy', {
-        public_id: publicId,
-        type: actualType,
-        invalidate: true,
-      })
-      return jsonResponse(
-        { error: 'Uploaded asset violates studio format or size policy and has been removed.' },
-        400
-      )
+    if (isVideo && makeCover) return jsonResponse({ error: 'Video cannot become cover.' }, 400)
+    const lookup = await cloudinaryAdminRequest(env, resourceType,
+      `/resources/${resourceType}/${expectedDeliveryType}/${encodeURIComponent(publicId)}`)
+    if (!lookup.ok || !lookup.data) return jsonResponse({ error: 'Unable to verify reserved asset.' }, 409)
+    const d = lookup.data
+    const assetId = typeof d.asset_id === 'string' ? d.asset_id.trim() : ''
+    const format = String(d.format || '').toLowerCase()
+    const bytes = Number(d.bytes)
+    if (!assetId || d.public_id !== publicId || d.type !== expectedDeliveryType ||
+        d.resource_type !== resourceType || Number(d.version) !== version ||
+        !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > (isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES) ||
+        !(isVideo ? ALLOWED_VIDEO_FORMATS : ALLOWED_IMAGE_FORMATS).has(format)) {
+      return jsonResponse({ error: 'Verified asset metadata does not match upload.' }, 409)
     }
-
-    // Enforce DB deletion authority & upload reservation state via trusted service_role boundary (FAIL CLOSED on missing 006 RPC)
-    const { error: markRegErr } = await auth.serviceClient.rpc('mark_project_upload_registered', {
-      p_project_id: projectId,
-      p_public_id: publicId,
-      p_draft_public_id: draftPublicId,
-      p_admin_user_id: auth.user.id,
+    const draftPublicId = deriveDraftPublicId(projectId, publicId,
+      typeof body.draftPublicId === 'string' ? body.draftPublicId : null, '')
+    const urls = buildCanonicalMediaUrls(env.cloudName, { publicId, resourceType,
+      deliveryType: expectedDeliveryType, format, version })
+    const dimension = (v: unknown) => Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : null
+    const duration = d.duration == null ? null : Number(d.duration)
+    if (duration !== null && (!Number.isFinite(duration) || duration < 0 || duration >= 10000000)) {
+      return jsonResponse({ error: 'Invalid asset duration.' }, 400)
+    }
+    const { data: claim, error: claimErr } = await auth.serviceClient.rpc('mark_project_upload_registered', {
+      p_project_id: projectId, p_public_id: publicId, p_draft_public_id: draftPublicId,
+      p_admin_user_id: auth.user.id, p_asset_id: assetId, p_asset_version: version,
+      p_resource_type: resourceType, p_delivery_type: expectedDeliveryType,
+      p_replace_media_id: replaceMediaId || null,
     })
-
-    if (markRegErr) {
-      if (markRegErr.code === '42883' || markRegErr.code === 'PGRST202') {
-        return jsonResponse(
-          {
-            ok: false,
-            error:
-              'Database migration 006_lease_clock_and_deletion_authority.sql must be applied before verifying or saving assets.',
-          },
-          503
-        )
-      }
-      const ownedInDb = await isAssetAlreadyOwnedInDatabase(
-        auth.userClient,
-        publicId,
-        draftPublicId,
-        actualAssetId
-      )
-      if (!ownedInDb) {
-        await cloudinarySignedUploadCall(env, resourceType, 'destroy', {
-          public_id: publicId,
-          type: actualType,
-          invalidate: true,
-        }).catch(() => {})
-      }
-      const errStatus =
-        markRegErr.code === 'P0002' ? 404 : markRegErr.code === '40001' ? 409 : 502
-      return jsonResponse(
-        {
-          ok: false,
-          conflict: errStatus === 409,
-          error:
-            errStatus === 409
-              ? 'Project deletion authority or operation lock rejected asset registration.'
-              : errStatus === 404
-                ? 'Target project was deleted before asset registration; uploaded file removed.'
-                : 'Unable to validate upload reservation.',
-        },
-        errStatus
-      )
+    if (claimErr || claim?.allowed !== true || claim.projectId !== projectId ||
+        !UUID_REGEX.test(String(claim.authorizationId || '')) ||
+        !UUID_REGEX.test(String(claim.registrationOperationId || '')) ||
+        claim.registrationStatus !== 'registering' || claim.assetId !== assetId ||
+        claim.assetVersion !== version || claim.reservedPublicId !== publicId ||
+        claim.reservedDraftPublicId !== draftPublicId || claim.reservedResourceType !== resourceType ||
+        claim.reservedDeliveryType !== expectedDeliveryType || claim.replaceMediaId !== (replaceMediaId || null)) {
+      return jsonResponse({ error: 'Registration claim rejected or uncertain; asset preserved.' }, 409)
     }
-
-    const currentGen =
-      Number(projectRow.publication_generation) > 0
-        ? Math.round(Number(projectRow.publication_generation))
-        : 0
-
-    let finalPublicId = publicId
-    let finalDeliveryType: 'authenticated' | 'upload' = actualType
-    let finalVersion = actualVersion
-
-    if (actualType !== expectedDeliveryType) {
-      const targetPid =
-        expectedDeliveryType === 'upload'
-          ? derivePublishedPublicId(
-              projectId,
-              `g${Math.max(1, currentGen)}-${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`,
-              draftPublicId
-            )
-          : draftPublicId
-
-      const fixRes = await cloudinarySignedUploadCall(env, resourceType, 'rename', {
-        from_public_id: publicId,
-        to_public_id: targetPid,
-        type: actualType,
-        to_type: expectedDeliveryType,
-        overwrite: true,
-        invalidate: true,
-      })
-      if (!fixRes.ok) {
-        return jsonResponse(
-          { error: 'Uploaded asset delivery visibility could not match project status.' },
-          400
-        )
-      }
-      finalPublicId = targetPid
-      finalDeliveryType = expectedDeliveryType
-      if (Number(fixRes.data.version) > 0) {
-        finalVersion = Math.round(Number(fixRes.data.version))
-      }
-    } else if (expectedDeliveryType === 'upload' && !finalPublicId.includes('/pub/')) {
-      const targetPid = derivePublishedPublicId(
-        projectId,
-        `g${Math.max(1, currentGen)}-${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`,
-        draftPublicId
-      )
-      const movePub = await cloudinarySignedUploadCall(env, resourceType, 'rename', {
-        from_public_id: publicId,
-        to_public_id: targetPid,
-        type: 'upload',
-        to_type: 'upload',
-        overwrite: true,
-        invalidate: true,
-      })
-      if (movePub.ok) {
-        finalPublicId = targetPid
-      }
-    }
-
-    const urls = buildCanonicalMediaUrls(env.cloudName, {
-      publicId: finalPublicId,
-      resourceType,
-      deliveryType: finalDeliveryType,
-      format: actualFormat,
-      version: finalVersion,
+    const { data: result, error: finalErr } = await auth.serviceClient.rpc('finalize_project_upload_registration', {
+      p_project_id: projectId, p_authorization_id: claim.authorizationId,
+      p_operation_id: claim.registrationOperationId, p_admin_user_id: auth.user.id,
+      p_make_cover: makeCover,
+      p_media: { type: mediaType, url: urls.url, thumbnail_url: urls.thumbnailUrl,
+        poster_url: urls.posterUrl, cloudinary_asset_id: assetId, cloudinary_public_id: publicId,
+        draft_cloudinary_public_id: draftPublicId, cloudinary_resource_type: resourceType,
+        cloudinary_delivery_type: expectedDeliveryType, cloudinary_version: version,
+        cloudinary_format: format, file_size_bytes: bytes, duration_seconds: duration,
+        width: dimension(d.width), height: dimension(d.height), alt: altInput, caption: captionInput },
     })
-
-    const safeAlt = altInput || projectRow.title
-
-    if (replaceMediaId) {
-      if (!UUID_REGEX.test(replaceMediaId)) {
-        return jsonResponse({ error: 'Valid replacement media UUID is required.' }, 400)
-      }
-
-      const { data: oldRow, error: oldErr } = await auth.userClient
-        .from('project_media')
-        .select(
-          'id, project_id, cloudinary_public_id, draft_cloudinary_public_id, cloudinary_resource_type, cloudinary_delivery_type, retired_public_ids'
-        )
-        .eq('id', replaceMediaId)
-        .eq('project_id', projectId)
-        .maybeSingle()
-
-      if (oldErr) {
-        return jsonResponse(sanitizeDbError(oldErr, 'Unable to query media record for replacement.'), 502)
-      }
-
-      if (!oldRow) {
-        return jsonResponse({ error: 'Media record targeted for replacement was not found.' }, 404)
-      }
-
-      const nextRetiredIds = mergeRetiredPublicIds(
-        oldRow.retired_public_ids,
-        oldRow.cloudinary_public_id !== finalPublicId ? oldRow.cloudinary_public_id : null
-      )
-
-      const { data: updatedRow, error: updateErr } = await auth.serviceClient
-        .from('project_media')
-        .update({
-          type: mediaType,
-          url: urls.url,
-          thumbnail_url: urls.thumbnailUrl,
-          poster_url: urls.posterUrl,
-          cloudinary_asset_id: actualAssetId,
-          cloudinary_public_id: finalPublicId,
-          draft_cloudinary_public_id: draftPublicId,
-          cloudinary_resource_type: resourceType,
-          cloudinary_delivery_type: finalDeliveryType,
-          cloudinary_version: finalVersion,
-          cloudinary_format: actualFormat,
-          publication_generation: finalDeliveryType === 'upload' ? Math.max(1, currentGen) : currentGen,
-          retired_public_ids: nextRetiredIds,
-          file_size_bytes: Math.round(actualBytes),
-          duration_seconds: actualDuration,
-          width: actualWidth,
-          height: actualHeight,
-          alt: safeAlt,
-          caption: captionInput,
-        })
-        .eq('id', replaceMediaId)
-        .eq('project_id', projectId)
-        .select('*')
-        .single()
-
-      if (updateErr || !updatedRow) {
-        return jsonResponse(
-          { error: updateErr?.message || 'Unable to update replacement media record.' },
-          500
-        )
-      }
-
-      const currentCover =
-        projectRow.cover_image && typeof projectRow.cover_image === 'object'
-          ? (projectRow.cover_image as Record<string, unknown>)
-          : {}
-      if (
-        !isVideo &&
-        (currentCover.source_media_id === replaceMediaId ||
-          (oldRow.cloudinary_public_id &&
-            currentCover.cloudinary_public_id === oldRow.cloudinary_public_id))
-      ) {
-        await auth.userClient.rpc('set_project_cover_media', {
-          p_project_id: projectId,
-          p_media_id: updatedRow.id,
-        })
-      }
-
-      if (oldRow.cloudinary_public_id && oldRow.cloudinary_public_id !== finalPublicId) {
-        const oldResType = (oldRow.cloudinary_resource_type as 'image' | 'video') || 'image'
-        const oldDelType = (oldRow.cloudinary_delivery_type as 'authenticated' | 'upload') || 'authenticated'
-        await cloudinarySignedUploadCall(env, oldResType, 'destroy', {
-          public_id: oldRow.cloudinary_public_id,
-          type: oldDelType,
-          invalidate: true,
-        })
-        if (
-          oldRow.draft_cloudinary_public_id &&
-          oldRow.draft_cloudinary_public_id !== draftPublicId &&
-          oldRow.draft_cloudinary_public_id !== oldRow.cloudinary_public_id
-        ) {
-          await cloudinarySignedUploadCall(env, oldResType, 'destroy', {
-            public_id: oldRow.draft_cloudinary_public_id,
-            type: 'authenticated',
-            invalidate: true,
-          }).catch(() => {})
-        }
-      }
-
-      return jsonResponse({
-        media: updatedRow,
-        replaced: true,
-      })
+    if (finalErr || result?.ok !== true || result.projectId !== projectId ||
+        result.authorizationId !== claim.authorizationId || result.registrationOperationId !== claim.registrationOperationId ||
+        result.media?.cloudinary_asset_id !== assetId || result.media?.project_id !== projectId ||
+        !UUID_REGEX.test(String(result.media?.id || '')) ||
+        (replaceMediaId && result.media.id !== replaceMediaId)) {
+      return jsonResponse({ error: 'Registration outcome uncertain; reconciliation required. Asset preserved.' }, 409)
     }
-
-    const { data: existingOrderRows } = await auth.userClient
-      .from('project_media')
-      .select('sort_order')
-      .eq('project_id', projectId)
-      .order('sort_order', { ascending: false })
-      .limit(1)
-
-    const nextSortOrder =
-      Array.isArray(existingOrderRows) && existingOrderRows.length > 0
-        ? Number(existingOrderRows[0].sort_order || 0) + 1
-        : 1
-
-    const { data: insertedRow, error: insertErr } = await auth.serviceClient
-      .from('project_media')
-      .insert({
-        project_id: projectId,
-        type: mediaType,
-        url: urls.url,
-        thumbnail_url: urls.thumbnailUrl,
-        poster_url: urls.posterUrl,
-        cloudinary_asset_id: actualAssetId,
-        cloudinary_public_id: finalPublicId,
-        draft_cloudinary_public_id: draftPublicId,
-        cloudinary_resource_type: resourceType,
-        cloudinary_delivery_type: finalDeliveryType,
-        cloudinary_version: finalVersion,
-        cloudinary_format: actualFormat,
-        publication_generation: finalDeliveryType === 'upload' ? Math.max(1, currentGen) : currentGen,
-        retired_public_ids: [],
-        file_size_bytes: Math.round(actualBytes),
-        duration_seconds: actualDuration,
-        width: actualWidth,
-        height: actualHeight,
-        alt: safeAlt,
-        caption: captionInput,
-        sort_order: nextSortOrder,
-      })
-      .select('*')
-      .single()
-
-    if (insertErr || !insertedRow) {
-      return jsonResponse(
-        { error: insertErr?.message || 'Unable to register uploaded asset in database.' },
-        500
-      )
-    }
-
-    let coverUpdated = false
-    const coverEmpty =
-      !projectRow.cover_image ||
-      (typeof projectRow.cover_image === 'object' && Object.keys(projectRow.cover_image).length === 0)
-
-    if ((makeCover || coverEmpty) && !isVideo) {
-      const { error: coverErr } = await auth.userClient.rpc('set_project_cover_media', {
-        p_project_id: projectId,
-        p_media_id: insertedRow.id,
-      })
-      coverUpdated = !coverErr
-    }
-
-    return jsonResponse({
-      media: insertedRow,
-      coverUpdated,
-    })
+    return jsonResponse({ media: result.media, replaced: result.replaced === true, coverUpdated: result.coverUpdated === true })
   }
 
   // --------------------------------------------------------------------------
@@ -1356,7 +1076,13 @@ Deno.serve(async (req: Request) => {
 
       if (located.publicId !== candidateTargetPid || located.deliveryType !== candidateTargetType) {
         // Pre-mutation lease check prevents expired/displaced workers from executing external Cloudinary renames
-        const lease = await assertOperationLeaseHeld(auth.userClient, projectId, operationId)
+        const lease = await assertOperationLeaseHeld(
+  auth.userClient,
+  auth.serviceClient!,
+  auth.user.id,
+  projectId,
+  operationId
+)
         if (!lease.held) {
           return jsonResponse(
             {
@@ -1539,10 +1265,12 @@ Deno.serve(async (req: Request) => {
     // ------------------------------------------------------------------------
     if (failedAssets.length > 0) {
       if (targetStatus === 'Published') {
-        const compensation = await compensateGenerationToAuthenticated(
-          env,
-          auth.userClient,
-          projectId,
+const compensation = await compensateGenerationToAuthenticated(
+  env,
+  auth.userClient,
+  auth.serviceClient!,
+  auth.user.id,
+  projectId,
           operationId,
           mediaRows,
           promotedTargetsByMediaId,
@@ -1700,10 +1428,12 @@ Deno.serve(async (req: Request) => {
       }
 
       if (pendingPublicUrls.length > 0) {
-        const compensation = await compensateGenerationToAuthenticated(
-          env,
-          auth.userClient,
-          projectId,
+const compensation = await compensateGenerationToAuthenticated(
+  env,
+  auth.userClient,
+  auth.serviceClient!,
+  auth.user.id,
+  projectId,
           operationId,
           mediaRows,
           promotedTargetsByMediaId,
@@ -1923,144 +1653,338 @@ Deno.serve(async (req: Request) => {
   // Action 3: reconcile_project (cleanup orphan + retired Cloudinary uploads across generations)
   // --------------------------------------------------------------------------
   if (action === 'reconcile_project') {
-    const cleanupOrphans = body.cleanupOrphans === true
-    const prefix = `ksa/projects/${projectId.toLowerCase()}/`
-
-    const { data: dbMedia } = await auth.userClient
-      .from('project_media')
-      .select(
-        'id, cloudinary_public_id, draft_cloudinary_public_id, cloudinary_delivery_type, cloudinary_resource_type, retired_public_ids'
-      )
-      .eq('project_id', projectId)
-
-    const activePublicIds = new Set<string>()
-    const retiredPublicIds = new Set<string>()
-    for (const r of dbMedia || []) {
-      if (typeof r.cloudinary_public_id === 'string' && r.cloudinary_public_id) {
-        activePublicIds.add(r.cloudinary_public_id)
-      }
-      if (Array.isArray(r.retired_public_ids)) {
-        for (const ret of r.retired_public_ids) {
-          if (typeof ret === 'string' && ret) retiredPublicIds.add(ret)
-        }
-      }
-    }
-
-    const coverObj =
-      projectRow.cover_image && typeof projectRow.cover_image === 'object'
-        ? (projectRow.cover_image as Record<string, unknown>)
-        : {}
-    if (typeof coverObj.cloudinary_public_id === 'string' && coverObj.cloudinary_public_id) {
-      activePublicIds.add(coverObj.cloudinary_public_id)
-    }
-
-    const buckets: Array<{ resourceType: 'image' | 'video'; deliveryType: 'authenticated' | 'upload' }> = [
-      { resourceType: 'image', deliveryType: 'authenticated' },
-      { resourceType: 'image', deliveryType: 'upload' },
-      { resourceType: 'video', deliveryType: 'authenticated' },
-      { resourceType: 'video', deliveryType: 'upload' },
-    ]
-
-    const orphanedAssets: Array<{
-      publicId: string
-      resourceType: string
-      deliveryType: string
-      retired: boolean
-      deleted: boolean
-    }> = []
-
-    let listIncomplete = false
-    for (const bucket of buckets) {
-      const listed = await listAllCloudinaryBucketResources(
-        env,
-        bucket.resourceType,
-        bucket.deliveryType,
-        prefix,
-        projectId
-      )
-      if (!listed.ok) {
-        listIncomplete = true
-        continue
-      }
-
-      for (const pid of listed.publicIds) {
-        const isActive = activePublicIds.has(pid)
-        const isRetired = retiredPublicIds.has(pid)
-        if (isActive && !isRetired) continue
-
-        let deleted = false
-        if (cleanupOrphans) {
-          const destroyRes = await cloudinarySignedUploadCall(env, bucket.resourceType, 'destroy', {
-            public_id: pid,
-            type: bucket.deliveryType,
-            invalidate: true,
-          })
-          const appRes = String(destroyRes.data?.result || '')
-          deleted = destroyRes.ok && (appRes === 'ok' || appRes === 'not found')
-        }
-
-        orphanedAssets.push({
-          publicId: pid,
-          resourceType: bucket.resourceType,
-          deliveryType: bucket.deliveryType,
-          retired: isRetired,
-          deleted,
-        })
-      }
-    }
-
-    // Verify whether every active DB media row actually exists intact on Cloudinary before clearing damaged/expired state
-    let allActiveMediaIntact = !listIncomplete
-    if (allActiveMediaIntact) {
-      for (const r of dbMedia || []) {
-        const pid = typeof r.cloudinary_public_id === 'string' ? r.cloudinary_public_id : ''
-        if (!pid) continue
-        const rtype: 'image' | 'video' = r.cloudinary_resource_type === 'video' ? 'video' : 'image'
-        const dtype: 'authenticated' | 'upload' = r.cloudinary_delivery_type === 'upload' ? 'upload' : 'authenticated'
-        const checkRes = await cloudinaryAdminRequest(
-          env,
-          `/resources/${rtype}/${dtype}/${encodeURIComponent(pid)}`
-        )
-        if (!checkRes.ok) {
-          allActiveMediaIntact = false
-          break
-        }
-      }
-    }
-
-    if (!auth.serviceClient) {
-      return jsonResponse(
-        { error: 'Trusted backend service client is required for deletion recovery finalization.' },
-        500
-      )
-    }
-
-    const { data: recRecoveryData, error: recRecoveryErr } = await auth.serviceClient.rpc(
-      'complete_project_deletion_recovery',
-      {
-        p_project_id: projectId,
-        p_all_media_verified: allActiveMediaIntact,
-        p_admin_user_id: auth.user.id,
-      }
-    )
-
-    if (recRecoveryErr) {
-      return jsonResponse(
-        sanitizeDbError(recRecoveryErr, 'Unable to finalize storage recovery state.'),
-        recRecoveryErr.code === '40001' ? 409 : 502
-      )
-    }
-
-    return jsonResponse({
-      ok: true,
-      projectId,
-      trackedCount: activePublicIds.size,
-      orphanCount: orphanedAssets.length,
-      orphanedAssets,
-      allActiveMediaIntact,
-      recoveryResult: recRecoveryData || null,
-    })
+    // SEC-17: No snapshot-based destruction or recovery without exclusive authority.
+    return jsonResponse({ ok: false, error: 'Project storage reconciliation is temporarily unavailable pending controlled recovery.' }, 503)
   }
 
   return jsonResponse({ error: 'Unsupported verify-asset action.' }, 400)
 })
+
+// SEC-17c: Internal (non-routed) recovery helper wired to the Migration 006
+// controlled registration recovery RPCs. Intentionally NOT exposed as an HTTP
+// action until I3 + I4 and isolated staging verification pass.
+type RegistrationRecoveryRpcClient = {
+  rpc: (fn: string, params: Record<string, unknown>) => Promise<{
+    data: unknown
+    error: { code?: string; message?: string } | null
+  }>
+}
+
+export async function recoverFencedUploadRegistrationInternal(params: {
+  serviceClient: RegistrationRecoveryRpcClient
+  projectId: string
+  authorizationId: string
+  expectedOperationId: string
+  adminUserId: string
+  verifyOriginAsset: (expected: {
+    publicId: string
+    draftPublicId: string
+    resourceType: 'image' | 'video'
+    deliveryType: 'authenticated' | 'upload'
+    assetId: string
+    assetVersion: number
+  }) => Promise<
+    | { outcome: 'matched_completed'; media: Record<string, unknown>; makeCover?: boolean }
+    | { outcome: 'already_registered' }
+    | { outcome: 'identity_mismatch'; errorMessage: string }
+    | { outcome: 'asset_not_found'; errorMessage: string }
+    | { outcome: 'uncertain'; errorMessage: string }
+  >
+}): Promise<{ ok: boolean; status: string; data?: Record<string, unknown>; error?: string }> {
+  const { data: acqRaw, error: acqErr } = await params.serviceClient.rpc(
+    'acquire_project_upload_registration_recovery',
+    {
+      p_project_id: params.projectId,
+      p_authorization_id: params.authorizationId,
+      p_expected_operation_id: params.expectedOperationId,
+      p_admin_user_id: params.adminUserId,
+      p_ttl_seconds: 90,
+    }
+  )
+
+  if (acqErr) {
+    return { ok: false, status: 'acquire_failed', error: acqErr.message || 'Recovery acquire rejected.' }
+  }
+
+  const acq = (acqRaw && typeof acqRaw === 'object' ? acqRaw : {}) as Record<string, unknown>
+  if (acq.alreadyCompleted === true) {
+    return { ok: true, status: 'already_registered', data: acq }
+  }
+  if (acq.acquired !== true || typeof acq.recoveryOperationId !== 'string') {
+    return { ok: false, status: String(acq.reason || 'conflict'), data: acq }
+  }
+
+  // Never destroy assets or release recovery authority in a finally block.
+  let verification:
+    | { outcome: 'matched_completed'; media: Record<string, unknown>; makeCover?: boolean }
+    | { outcome: 'already_registered' }
+    | { outcome: 'identity_mismatch'; errorMessage: string }
+    | { outcome: 'asset_not_found'; errorMessage: string }
+    | { outcome: 'uncertain'; errorMessage: string }
+
+  try {
+    verification = await params.verifyOriginAsset({
+      publicId: String(acq.publicId || ''),
+      draftPublicId: String(acq.draftPublicId || ''),
+      resourceType: acq.resourceType === 'video' ? 'video' : 'image',
+      deliveryType: acq.deliveryType === 'upload' ? 'upload' : 'authenticated',
+      assetId: String(acq.assetId || ''),
+      assetVersion: Number(acq.assetVersion || 0),
+    })
+  } catch {
+    verification = {
+      outcome: 'uncertain',
+      errorMessage: 'Origin verification failed or timed out; recovery lock retained.',
+    }
+  }
+
+  const { data: compRaw, error: compErr } = await params.serviceClient.rpc(
+    'complete_project_upload_registration_recovery',
+    {
+      p_project_id: params.projectId,
+      p_authorization_id: params.authorizationId,
+      p_recovery_operation_id: acq.recoveryOperationId,
+      p_admin_user_id: params.adminUserId,
+      p_outcome: verification.outcome,
+      p_media: verification.outcome === 'matched_completed' ? verification.media : null,
+      p_make_cover: verification.outcome === 'matched_completed' ? Boolean(verification.makeCover) : false,
+      p_error_message:
+        'errorMessage' in verification ? verification.errorMessage : '',
+    }
+  )
+
+  if (compErr) {
+    return { ok: false, status: 'completion_fenced', error: compErr.message || 'Recovery completion fenced.' }
+  }
+
+  const comp = (compRaw && typeof compRaw === 'object' ? compRaw : {}) as Record<string, unknown>
+  return {
+    ok: comp.ok === true,
+    status: String(comp.outcome || comp.registrationStatus || 'recovery_required'),
+    data: comp,
+  }
+}
+
+// SEC-17b (I3): Internal (non-routed) media deletion recovery helper.
+// Intentionally NOT exposed over HTTP while reconcile_project returns 503.
+export async function recoverMediaDeletionOpInternal(params: {
+  serviceClient: RegistrationRecoveryRpcClient
+  projectId: string
+  mediaId: string
+  operationId: string
+  adminUserId: string
+  verifyAllVariantsAbsent: (expected: {
+    assetId: string | null
+    publicId: string | null
+    draftPublicId: string | null
+    resourceType: 'image' | 'video'
+    deliveryType: 'authenticated' | 'upload'
+  }) => Promise<
+    | { outcome: 'verified_absent_completed'; checkedVariants: string[]; assetId: string | null }
+    | { outcome: 'asset_exists_retry_required'; errorMessage: string }
+    | { outcome: 'identity_mismatch'; errorMessage: string }
+    | { outcome: 'uncertain'; errorMessage: string }
+  >
+}): Promise<{ ok: boolean; status: string; data?: Record<string, unknown>; error?: string }> {
+  const { data: acqRaw, error: acqErr } = await params.serviceClient.rpc(
+    'acquire_media_deletion_recovery_op',
+    {
+      p_project_id: params.projectId,
+      p_media_id: params.mediaId,
+      p_operation_id: params.operationId,
+      p_admin_user_id: params.adminUserId,
+      p_ttl_seconds: 90,
+    }
+  )
+  if (acqErr) return { ok: false, status: 'acquire_failed', error: acqErr.message }
+  const acq = (acqRaw && typeof acqRaw === 'object' ? acqRaw : {}) as Record<string, unknown>
+  if (acq.alreadyCompleted === true) return { ok: true, status: 'verified_absent_completed', data: acq }
+  if (acq.acquired !== true || typeof acq.recoveryOperationId !== 'string') {
+    return { ok: false, status: String(acq.reason || 'conflict'), data: acq }
+  }
+
+  let check:
+    | { outcome: 'verified_absent_completed'; checkedVariants: string[]; assetId: string | null }
+    | { outcome: 'asset_exists_retry_required'; errorMessage: string }
+    | { outcome: 'identity_mismatch'; errorMessage: string }
+    | { outcome: 'uncertain'; errorMessage: string }
+  try {
+    check = await params.verifyAllVariantsAbsent({
+      assetId: typeof acq.cloudinaryAssetId === 'string' ? acq.cloudinaryAssetId : null,
+      publicId: typeof acq.cloudinaryPublicId === 'string' ? acq.cloudinaryPublicId : null,
+      draftPublicId: typeof acq.draftCloudinaryPublicId === 'string' ? acq.draftCloudinaryPublicId : null,
+      resourceType: acq.cloudinaryResourceType === 'video' ? 'video' : 'image',
+      deliveryType: acq.cloudinaryDeliveryType === 'upload' ? 'upload' : 'authenticated',
+    })
+  } catch {
+    check = { outcome: 'uncertain', errorMessage: 'Origin absence check failed; recovery lock retained.' }
+  }
+
+  const { data: compRaw, error: compErr } = await params.serviceClient.rpc(
+    'complete_media_deletion_recovery_op',
+    {
+      p_project_id: params.projectId,
+      p_media_id: params.mediaId,
+      p_operation_id: params.operationId,
+      p_recovery_operation_id: acq.recoveryOperationId,
+      p_admin_user_id: params.adminUserId,
+      p_outcome: check.outcome,
+      p_evidence:
+        check.outcome === 'verified_absent_completed'
+          ? { allVariantsAbsentConfirmed: true, checkedVariants: check.checkedVariants, assetId: check.assetId }
+          : {},
+      p_error_message: 'errorMessage' in check ? check.errorMessage : '',
+    }
+  )
+  if (compErr) return { ok: false, status: 'completion_fenced', error: compErr.message }
+  const comp = (compRaw && typeof compRaw === 'object' ? compRaw : {}) as Record<string, unknown>
+  return { ok: comp.ok === true, status: String(comp.outcome || comp.status || 'recovery_required'), data: comp }
+}
+
+// SEC-17d (I4): Internal (non-routed) retired asset cleanup helper.
+export async function cleanupRetiredAssetInternal(params: {
+  serviceClient: RegistrationRecoveryRpcClient
+  projectId: string
+  operationId: string
+  adminUserId: string
+  cloudinaryAssetId: string
+  cloudinaryPublicId: string
+  resourceType: 'image' | 'video'
+  deliveryType: 'authenticated' | 'upload'
+  cloudinaryVersion?: number | null
+  sourceMediaId?: string | null
+  executeVerifiedDestroy: () => Promise<
+    | { outcome: 'completed'; assetId: string; checkedVariants: string[] }
+    | { outcome: 'cancelled_unstarted'; errorMessage: string }
+    | { outcome: 'recovery_required'; errorMessage: string }
+  >
+}): Promise<{ ok: boolean; status: string; data?: Record<string, unknown>; error?: string }> {
+  const { data: acqRaw, error: acqErr } = await params.serviceClient.rpc(
+    'acquire_retired_asset_cleanup_op',
+    {
+      p_project_id: params.projectId,
+      p_operation_id: params.operationId,
+      p_admin_user_id: params.adminUserId,
+      p_cloudinary_asset_id: params.cloudinaryAssetId,
+      p_cloudinary_public_id: params.cloudinaryPublicId,
+      p_resource_type: params.resourceType,
+      p_delivery_type: params.deliveryType,
+      p_cloudinary_version: params.cloudinaryVersion ?? null,
+      p_source_media_id: params.sourceMediaId ?? null,
+      p_ttl_seconds: 90,
+    }
+  )
+  if (acqErr) return { ok: false, status: 'acquire_failed', error: acqErr.message }
+  const acq = (acqRaw && typeof acqRaw === 'object' ? acqRaw : {}) as Record<string, unknown>
+  if (acq.alreadyCompleted === true) return { ok: true, status: 'completed', data: acq }
+  if (acq.acquired !== true) return { ok: false, status: String(acq.reason || 'conflict'), data: acq }
+
+  let outcome:
+    | { outcome: 'completed'; assetId: string; checkedVariants: string[] }
+    | { outcome: 'cancelled_unstarted'; errorMessage: string }
+    | { outcome: 'recovery_required'; errorMessage: string }
+  try {
+    outcome = await params.executeVerifiedDestroy()
+  } catch {
+    outcome = { outcome: 'recovery_required', errorMessage: 'Cleanup outcome uncertain; identity reserved.' }
+  }
+
+  const { data: compRaw, error: compErr } = await params.serviceClient.rpc(
+    'complete_retired_asset_cleanup_op',
+    {
+      p_project_id: params.projectId,
+      p_operation_id: params.operationId,
+      p_admin_user_id: params.adminUserId,
+      p_outcome: outcome.outcome,
+      p_evidence:
+        outcome.outcome === 'completed'
+          ? { verified: true, assetId: outcome.assetId, checkedVariants: outcome.checkedVariants }
+          : {},
+      p_error_message: 'errorMessage' in outcome ? outcome.errorMessage : '',
+    }
+  )
+  if (compErr) return { ok: false, status: 'completion_fenced', error: compErr.message }
+  const comp = (compRaw && typeof compRaw === 'object' ? compRaw : {}) as Record<string, unknown>
+  return { ok: comp.ok === true, status: String(comp.status || 'recovery_required'), data: comp }
+}
+
+// I5 (SEC-10/11): Internal (non-routed) publication/unpublication recovery helper.
+// Intentionally NOT exposed over HTTP while reconcile_project returns 503.
+export async function recoverPublicationOpInternal(params: {
+  serviceClient: RegistrationRecoveryRpcClient
+  projectId: string
+  operationId: string
+  adminUserId: string
+  verifyPublicationState: (expected: {
+    targetStatus: 'Draft' | 'Published'
+    targetGeneration: number
+    mutationAuthorizedAt: string
+    mediaSnapshot: Array<Record<string, unknown>>
+  }) => Promise<
+    | { outcome: 'fully_published'; publicationStatus: 'Published'; newGeneration: number; checkedAssets: string[]; coverImage?: Record<string, unknown> | null }
+    | { outcome: 'fully_unpublished'; publicationStatus: 'Draft'; newGeneration: number; checkedAssets: string[]; coverImage?: Record<string, unknown> | null }
+    | { outcome: 'partial_transition' | 'missing_asset' | 'identity_mismatch' | 'uncertain'; errorMessage: string }
+  >
+}): Promise<{ ok: boolean; status: string; data?: Record<string, unknown>; error?: string }> {
+  const { data: acqRaw, error: acqErr } = await params.serviceClient.rpc(
+    'acquire_project_publication_recovery_op',
+    {
+      p_project_id: params.projectId,
+      p_operation_id: params.operationId,
+      p_admin_user_id: params.adminUserId,
+      p_ttl_seconds: 90,
+    }
+  )
+  if (acqErr) return { ok: false, status: 'acquire_failed', error: acqErr.message }
+  const acq = (acqRaw && typeof acqRaw === 'object' ? acqRaw : {}) as Record<string, unknown>
+  if (acq.alreadyCompleted === true) return { ok: true, status: String(acq.recoveryOutcome || 'completed'), data: acq }
+  if (acq.acquired !== true || typeof acq.recoveryOperationId !== 'string') {
+    return { ok: false, status: String(acq.reason || 'conflict'), data: acq }
+  }
+
+  let check:
+    | { outcome: 'fully_published'; publicationStatus: 'Published'; newGeneration: number; checkedAssets: string[]; coverImage?: Record<string, unknown> | null }
+    | { outcome: 'fully_unpublished'; publicationStatus: 'Draft'; newGeneration: number; checkedAssets: string[]; coverImage?: Record<string, unknown> | null }
+    | { outcome: 'partial_transition' | 'missing_asset' | 'identity_mismatch' | 'uncertain'; errorMessage: string }
+  try {
+    check = await params.verifyPublicationState({
+      targetStatus: acq.targetStatus === 'Published' ? 'Published' : 'Draft',
+      targetGeneration: Number(acq.targetGeneration || 0),
+      mutationAuthorizedAt: String(acq.mutationAuthorizedAt || ''),
+      mediaSnapshot: Array.isArray(acq.mediaSnapshot) ? (acq.mediaSnapshot as Array<Record<string, unknown>>) : [],
+    })
+  } catch {
+    check = { outcome: 'uncertain', errorMessage: 'Publication state verification failed; recovery lock retained.' }
+  }
+
+  const { data: compRaw, error: compErr } = await params.serviceClient.rpc(
+    'complete_project_publication_recovery_op',
+    {
+      p_project_id: params.projectId,
+      p_operation_id: params.operationId,
+      p_recovery_operation_id: acq.recoveryOperationId,
+      p_admin_user_id: params.adminUserId,
+      p_outcome: check.outcome,
+      p_publication_status:
+        check.outcome === 'fully_published' || check.outcome === 'fully_unpublished'
+          ? check.publicationStatus
+          : null,
+      p_new_generation:
+        check.outcome === 'fully_published' || check.outcome === 'fully_unpublished'
+          ? check.newGeneration
+          : null,
+      p_cover_image:
+        check.outcome === 'fully_published' || check.outcome === 'fully_unpublished'
+          ? (check.coverImage ?? null)
+          : null,
+      p_evidence:
+        check.outcome === 'fully_published' || check.outcome === 'fully_unpublished'
+          ? { allAssetsVerified: true, checkedAssets: check.checkedAssets }
+          : {},
+      p_error_message: 'errorMessage' in check ? check.errorMessage : '',
+    }
+  )
+  if (compErr) return { ok: false, status: 'completion_fenced', error: compErr.message }
+  const comp = (compRaw && typeof compRaw === 'object' ? compRaw : {}) as Record<string, unknown>
+  return { ok: comp.ok === true, status: String(comp.outcome || comp.projectState || 'recovery_required'), data: comp }
+}

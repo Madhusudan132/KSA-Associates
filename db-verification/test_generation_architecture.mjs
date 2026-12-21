@@ -352,13 +352,15 @@ await runCase('GEN-MOCK-11_PUBLISHED_MEDIA_ADD_AND_REPLACE', async () => {
   assert.match(verifySrc, /retired_public_ids:\s*nextRetiredIds/)
 })
 
-// 12. Generation-aware deletion & active lock guard
+// 12. Generation-aware deletion & active lock guard (updated for SEC-17a fail-closed 503)
 await runCase('GEN-MOCK-12_GENERATION_AWARE_DELETE_AND_LOCK_GUARD', async () => {
   const delSrc = fs.readFileSync('D:/KSA-Associates/frontend/supabase/functions/cloudinary-delete-asset/index.ts', 'utf8')
+  const migSrc = fs.readFileSync('D:/KSA-Associates/frontend/supabase/migrations/006_lease_clock_and_deletion_authority.sql', 'utf8')
   const adminProjSrc = fs.readFileSync('D:/KSA-Associates/frontend/src/services/adminProjectsService.js', 'utf8')
-  assert.match(delSrc, /active_publication_op_id/)
+  assert.match(delSrc, /if \(action === 'delete_media'\)[\s\S]*503/)
   assert.match(delSrc, /retired_public_ids/)
   assert.match(delSrc, /draft_cloudinary_public_id/)
+  assert.match(migSrc, /active_publication_op_id/)
   assert.match(adminProjSrc, /activePubLockHeld/)
 
   // Also test cleanup helper completes cleanly on zero-row confirmation
@@ -397,11 +399,15 @@ await runCase('GEN-MOCK-12_GENERATION_AWARE_DELETE_AND_LOCK_GUARD', async () => 
   assert.equal(report.remainingDbProjects, 0)
 })
 
-// 13. Orphan reconciliation across generations & retired leftovers
+// 13. Orphan reconciliation across generations & retired leftovers (updated for SEC-17b/d fail-closed 503)
 await runCase('GEN-MOCK-13_ORPHAN_AND_RETIRED_RECONCILIATION', async () => {
   const verifySrc = fs.readFileSync('D:/KSA-Associates/frontend/supabase/functions/cloudinary-verify-asset/index.ts', 'utf8')
-  assert.match(verifySrc, /retiredPublicIds\.has\(pid\)/)
-  assert.match(verifySrc, /if \(isActive && !isRetired\) continue/)
+  const migSrc = fs.readFileSync('D:/KSA-Associates/frontend/supabase/migrations/006_lease_clock_and_deletion_authority.sql', 'utf8')
+  assert.match(verifySrc, /if \(action === 'reconcile_project'\)[\s\S]*503/)
+  assert.match(verifySrc, /export async function cleanupRetiredAssetInternal/)
+  assert.match(migSrc, /CREATE TABLE IF NOT EXISTS public\.retired_asset_cleanup_ops/)
+  assert.match(migSrc, /Asset is actively referenced by project_media; cleanup blocked\./)
+  assert.match(migSrc, /Asset is actively referenced by a cover image; cleanup blocked\./)
 })
 
 // 14. Backward compatibility for legacy Draft public IDs (without `/draft/` segment)

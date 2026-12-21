@@ -14,6 +14,10 @@ DO $$
 DECLARE
   v_unresolved_tombstones integer := 0;
   v_open_auths integer := 0;
+  v_unresolved_registrations integer := 0;
+  v_unresolved_media_deletions integer := 0;
+  v_unresolved_retired_cleanups integer := 0;
+  v_unresolved_pub_recoveries integer := 0;
   v_unresolved_deletes integer := 0;
 BEGIN
   IF to_regclass('public.deleted_project_tombstones') IS NOT NULL THEN
@@ -27,16 +31,48 @@ BEGIN
     FROM public.project_upload_authorizations
     WHERE status IN ('issued', 'registered', 'revoked')
       AND signature_expires_at > pg_catalog.clock_timestamp();
+
+    SELECT COUNT(*)::integer INTO v_unresolved_registrations
+    FROM public.project_upload_authorizations
+    WHERE status IN ('registering', 'recovery_required');
+  END IF;
+
+  IF to_regclass('public.media_deletion_ops') IS NOT NULL THEN
+    SELECT COUNT(*)::integer INTO v_unresolved_media_deletions
+    FROM public.media_deletion_ops
+    WHERE status IN ('in_progress', 'recovery_required');
+  END IF;
+
+  IF to_regclass('public.retired_asset_cleanup_ops') IS NOT NULL THEN
+    SELECT COUNT(*)::integer INTO v_unresolved_retired_cleanups
+    FROM public.retired_asset_cleanup_ops
+    WHERE status IN ('in_progress', 'recovery_required');
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'project_publication_ops'
+      AND column_name = 'recovery_operation_id'
+  ) THEN
+    SELECT COUNT(*)::integer INTO v_unresolved_pub_recoveries
+    FROM public.project_publication_ops
+    WHERE status = 'in_progress' AND mutation_authorized_at IS NOT NULL;
   END IF;
 
   SELECT COUNT(*)::integer INTO v_unresolved_deletes
   FROM public.projects
   WHERE active_publication_state IN ('deleting', 'deletion_failed', 'recovery_required');
 
-  IF v_unresolved_tombstones > 0 OR v_open_auths > 0 OR v_unresolved_deletes > 0 THEN
+  IF v_unresolved_tombstones > 0
+     OR v_open_auths > 0
+     OR v_unresolved_registrations > 0
+     OR v_unresolved_media_deletions > 0
+     OR v_unresolved_retired_cleanups > 0
+     OR v_unresolved_pub_recoveries > 0
+     OR v_unresolved_deletes > 0 THEN
     RAISE EXCEPTION
-      'Rollback blocked to prevent data/cleanup loss (unresolved_tombstones=%, open_upload_auths=%, locked_projects=%). Reconcile or archive records first.',
-      v_unresolved_tombstones, v_open_auths, v_unresolved_deletes
+      'Rollback blocked to prevent data/cleanup loss (unresolved_tombstones=%, open_upload_auths=%, unresolved_registrations=%, unresolved_media_deletions=%, unresolved_retired_cleanups=%, unresolved_pub_recoveries=%, locked_projects=%). Reconcile or archive records first.',
+      v_unresolved_tombstones, v_open_auths, v_unresolved_registrations, v_unresolved_media_deletions, v_unresolved_retired_cleanups, v_unresolved_pub_recoveries, v_unresolved_deletes
       USING ERRCODE = '55000';
   END IF;
 END
@@ -44,6 +80,8 @@ $$;
 
 -- 1. Drop Migration 006 triggers and helper functions
 DROP TRIGGER IF EXISTS trg_cms_maintenance_state_updated_at ON public.cms_maintenance_state;
+DROP TRIGGER IF EXISTS trg_retired_asset_cleanup_ops_updated_at ON public.retired_asset_cleanup_ops;
+DROP TRIGGER IF EXISTS trg_media_deletion_ops_updated_at ON public.media_deletion_ops;
 DROP TRIGGER IF EXISTS trg_guard_project_media_active_deletion ON public.project_media;
 DROP TRIGGER IF EXISTS trg_guard_projects_active_deletion ON public.projects;
 
@@ -99,6 +137,61 @@ DROP FUNCTION IF EXISTS public.release_project_deletion_op(uuid, uuid, text, tex
 REVOKE ALL ON FUNCTION public.acquire_project_deletion_op(uuid, uuid, integer) FROM PUBLIC, anon, authenticated;
 DROP FUNCTION IF EXISTS public.acquire_project_deletion_op(uuid, uuid, integer);
 
+-- 2b. Drop I5 publication recovery & SEC-17a/b/c/d RPCs (exact signatures!)
+REVOKE ALL ON FUNCTION public.complete_project_publication_recovery_op(uuid, uuid, uuid, uuid, text, text, bigint, jsonb, jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.complete_project_publication_recovery_op(uuid, uuid, uuid, uuid, text, text, bigint, jsonb, jsonb, text);
+
+REVOKE ALL ON FUNCTION public.acquire_project_publication_recovery_op(uuid, uuid, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.acquire_project_publication_recovery_op(uuid, uuid, uuid, integer);
+
+REVOKE ALL ON FUNCTION public.cancel_expired_unstarted_project_publication_op(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.cancel_expired_unstarted_project_publication_op(uuid, uuid, uuid, text);
+
+REVOKE ALL ON FUNCTION public.complete_retired_asset_cleanup_op(uuid, uuid, uuid, text, jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.complete_retired_asset_cleanup_op(uuid, uuid, uuid, text, jsonb, text);
+
+REVOKE ALL ON FUNCTION public.acquire_retired_asset_cleanup_op(uuid, uuid, uuid, text, text, text, text, bigint, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.acquire_retired_asset_cleanup_op(uuid, uuid, uuid, text, text, text, text, bigint, uuid, integer);
+
+REVOKE ALL ON FUNCTION public.complete_media_deletion_recovery_op(uuid, uuid, uuid, uuid, uuid, text, jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.complete_media_deletion_recovery_op(uuid, uuid, uuid, uuid, uuid, text, jsonb, text);
+
+REVOKE ALL ON FUNCTION public.acquire_media_deletion_recovery_op(uuid, uuid, uuid, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.acquire_media_deletion_recovery_op(uuid, uuid, uuid, uuid, integer);
+
+REVOKE ALL ON FUNCTION public.cancel_expired_unauthorized_media_deletion_op(uuid, uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.cancel_expired_unauthorized_media_deletion_op(uuid, uuid, uuid, uuid, text);
+
+REVOKE ALL ON FUNCTION public.complete_project_upload_registration_recovery(uuid, uuid, uuid, uuid, text, jsonb, boolean, text) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.complete_project_upload_registration_recovery(uuid, uuid, uuid, uuid, text, jsonb, boolean, text);
+
+REVOKE ALL ON FUNCTION public.acquire_project_upload_registration_recovery(uuid, uuid, uuid, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.acquire_project_upload_registration_recovery(uuid, uuid, uuid, uuid, integer);
+
+REVOKE ALL ON FUNCTION public.mark_media_deletion_recovery_required(uuid, uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.mark_media_deletion_recovery_required(uuid, uuid, uuid, uuid, text);
+
+REVOKE ALL ON FUNCTION public.complete_media_deletion_op(uuid, uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.complete_media_deletion_op(uuid, uuid, uuid, uuid, jsonb);
+
+REVOKE ALL ON FUNCTION public.authorize_media_deletion_destroy(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.authorize_media_deletion_destroy(uuid, uuid, uuid, uuid);
+
+REVOKE ALL ON FUNCTION public.acquire_media_deletion_op(uuid, uuid, uuid, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.acquire_media_deletion_op(uuid, uuid, uuid, uuid, integer);
+
+REVOKE ALL ON FUNCTION public.fence_project_upload_registration(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.fence_project_upload_registration(uuid, uuid, uuid, uuid);
+
+REVOKE ALL ON FUNCTION public.finalize_project_upload_registration(uuid, uuid, uuid, uuid, jsonb, boolean) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.finalize_project_upload_registration(uuid, uuid, uuid, uuid, jsonb, boolean);
+
+REVOKE ALL ON FUNCTION public.authorize_project_publication_mutation(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.authorize_project_publication_mutation(uuid, uuid, uuid, text);
+
+REVOKE ALL ON FUNCTION public.mark_project_upload_registered(uuid, text, text, uuid, text, bigint, text, text, uuid) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.mark_project_upload_registered(uuid, text, text, uuid, text, bigint, text, text, uuid);
+
 REVOKE ALL ON FUNCTION public.mark_project_upload_registered(uuid, text, text, uuid) FROM PUBLIC, anon, authenticated, service_role;
 DROP FUNCTION IF EXISTS public.mark_project_upload_registered(uuid, text, text, uuid);
 
@@ -114,6 +207,8 @@ DROP FUNCTION IF EXISTS public.complete_project_publication_op(uuid, uuid, text,
 -- 3. Drop Migration 006 tables & service helper
 DROP TABLE IF EXISTS public.cms_maintenance_state;
 DROP TABLE IF EXISTS public.internal_workflow_tx_tokens;
+DROP TABLE IF EXISTS public.retired_asset_cleanup_ops;
+DROP TABLE IF EXISTS public.media_deletion_ops;
 DROP TABLE IF EXISTS public.deleted_project_tombstones;
 DROP TABLE IF EXISTS public.project_upload_authorizations;
 DROP TABLE IF EXISTS public.deletion_authority_tx_tokens;

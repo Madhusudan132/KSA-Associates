@@ -10,6 +10,18 @@ import {
   type CloudinaryEnv,
 } from '../_shared/cloudinary.ts'
 
+type AssetDeliveryUrls = {
+  url: string
+  thumbnailUrl: string
+  fullUrl: string
+  posterUrl: string
+  cardUrl?: string
+}
+
+type CoverDeliveryUrls = Omit<AssetDeliveryUrls, 'posterUrl'> & {
+  posterUrl?: string
+}
+
 async function resolveAssetUrls(
   env: CloudinaryEnv,
   options: {
@@ -20,7 +32,7 @@ async function resolveAssetUrls(
     version?: number | null
     mediaType?: string
   }
-) {
+): Promise<AssetDeliveryUrls> {
   const isVideo = options.resourceType === 'video' || options.mediaType === 'Video'
   const isTechnical =
     options.mediaType === 'Architectural Drawing' || options.mediaType === 'Floor Plan'
@@ -239,7 +251,7 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(sanitizeDbError(mediaErr, 'Unable to load project media records.'), 502)
   }
 
-  const mediaUrls: Record<string, Record<string, string>> = {}
+  const mediaUrls: Record<string, AssetDeliveryUrls> = {}
   for (const row of mediaRows || []) {
     if (!row.cloudinary_public_id) {
       mediaUrls[row.id] = {
@@ -266,7 +278,7 @@ Deno.serve(async (req: Request) => {
     })
   }
 
-  let coverUrls: Record<string, string> | null = null
+  let coverUrls: CoverDeliveryUrls | null = null
   const coverObj =
     projectRow.cover_image && typeof projectRow.cover_image === 'object'
       ? (projectRow.cover_image as Record<string, unknown>)

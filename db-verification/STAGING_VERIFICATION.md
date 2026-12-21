@@ -46,3 +46,27 @@ deno check cloudinary-sign-upload/index.ts cloudinary-verify-asset/index.ts clou
 cd D:\KSA-Associates\frontend\supabase\maintenance
 deno check cloudinary-sign-upload/index.ts cloudinary-verify-asset/index.ts cloudinary-delete-asset/index.ts
 ```
+
+## 4. Phase 12.7.1-V1 Isolated Staging Safety Checklist
+
+Before executing any live staging run, confirm all items below:
+
+- [ ] **Separate non-production database:** Disposable Supabase branch or isolated PostgreSQL 15+ instance (NEVER `vztdgecraxzzlkadboxy`; `verify_phase12_6_staging.py` hard-blocks it).
+- [ ] **Separate Cloudinary test environment:** Dedicated test cloud/folder or isolated synthetic assets; never touch live client media.
+- [ ] **Synthetic accounts only:** Dedicated test active admin + non-admin + deactivated admin identities.
+- [ ] **Strict TLS verification:** `sslmode=verify-full` with trusted CA (`PGSSLROOTCERT` or `--sslrootcert`).
+- [ ] **Environment validation before connection:** Confirm target host/ref/user explicitly and type `ISOLATED_STAGING`.
+- [ ] **Fixture ownership & cleanup:** Track exact UUIDs created per run; keep recovery manifests on disk until zero residue is confirmed.
+- [ ] **Maintenance mode:** Verify `set_cms_mutation_maintenance(true)` blocks client writes while leaving public reads working.
+- [ ] **Cron disabled by default:** Do NOT enable `setup_tombstone_reconcile_cron.sql` until post-staging approval.
+- [ ] **Multi-session concurrency cases queued for real PostgreSQL staging:**
+  1. Unauthorized expired publication cancellation rejected (`42501`).
+  2. Cancellation after `mutation_authorized_at` rejected (`40001`).
+  3. Duplicate recovery acquisition rejected (`publication_recovery_already_in_progress`).
+  4. Expired recovery lease fenced (`40001`).
+  5. Stale worker completion rejected (`40001`).
+  6. Partial publication & unpublication recovery preserve `recovery_required`.
+  7. Immutable asset identity mismatch & retired asset visibility checked.
+  8. Cross-op conflicts: registration / media deletion / project deletion vs publication recovery.
+  9. Direct authenticated RPC & protected table write denials (`42501`/`40001`).
+  10. Rollback refusal while any unresolved operation/tombstone exists (`55000`).

@@ -489,12 +489,13 @@ await runCase('SEC-MOCK-13_EXACT_CLOUDINARY_INVENTORY_VERIFICATION', async () =>
   assert.match(deleteEdgeSrc, /!sweepRes\.ok \|\| combinedFailed\.length > 0 \|\| remainingCloudinaryAssets > 0/)
 })
 
-// 14. Unrelated asset protection & authoritative validation rejection
+// 14. Unrelated asset protection & authoritative validation rejection (updated for SEC-16 atomic SQL registration)
 await runCase('SEC-MOCK-14_UNRELATED_ASSET_PROTECTION', async () => {
-  assert.match(verifyEdgeSrc, /isAssetAlreadyOwnedInDatabase/)
-  assert.match(verifyEdgeSrc, /Asset identity already belongs to a saved gallery item and was preserved\./)
-  assert.match(verifyEdgeSrc, /actualResourceType !== resourceType \|\| !validFormat/)
-  assert.match(verifyEdgeSrc, /actualBytes > maxBytes/)
+  assert.match(mig006, /Asset identity already registered\./)
+  assert.match(verifyEdgeSrc, /auth\.serviceClient\.rpc\('mark_project_upload_registered'/)
+  assert.match(verifyEdgeSrc, /auth\.serviceClient\.rpc\('finalize_project_upload_registration'/)
+  assert.match(verifyEdgeSrc, /Verified asset metadata does not match upload\./)
+  assert.match(verifyEdgeSrc, /bytes > \(isVideo \? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES\)/)
   assert.match(sharedSrc, /publicId\.startsWith\(prefix\)/)
   assert.match(sharedSrc, /!publicId\.includes\('\.\.'\)/)
 })
@@ -547,13 +548,14 @@ await runCase('SEC-MOCK-16_UNFORGEABLE_TRIGGER_AUTH_REJECTS_GUC', async () => {
   assert.match(verify006Sql, /Forged GUC bypassed project update trigger!/)
 })
 
-// 17. Expired deletion lock stays locked in recovery_required until reconciliation succeeds
+// 17. Expired deletion lock stays locked in recovery_required until reconciliation succeeds (updated for SEC-17b fail-closed 503)
 await runCase('SEC-MOCK-17_EXPIRED_DELETION_STAYS_LOCKED_FOR_RECOVERY', async () => {
   assert.match(mig006, /_project_in_deletion_or_recovery_lock/)
   assert.match(mig006, /complete_project_deletion_recovery/)
   assert.match(mig006, /active_publication_state IN \('deleting', 'deletion_failed', 'recovery_required'\)/)
-  assert.match(verifyEdgeSrc, /complete_project_deletion_recovery/)
-  assert.match(verifyEdgeSrc, /allActiveMediaIntact/)
+  assert.match(mig006, /acquire_media_deletion_recovery_op/)
+  assert.match(mig006, /complete_media_deletion_recovery_op/)
+  assert.match(verifyEdgeSrc, /if \(action === 'reconcile_project'\)[\s\S]*503/)
   assert.match(verify006Sql, /Damaged project restored normal operation without verification!/)
 })
 
@@ -583,12 +585,12 @@ await runCase('SEC-MOCK-19_CRON_TOMBSTONE_AUTH_AND_ZERO_IDLE_CALLS', async () =>
   assert.match(cronSql, /WHERE EXISTS \([\s\S]*FROM public\.deleted_project_tombstones/i)
 })
 
-// 20. Missing-RPC fail-closed checks + rollback preservation guard
+// 20. Missing-RPC fail-closed checks + rollback preservation guard (updated for SEC-16 atomic registration)
 await runCase('SEC-MOCK-20_FAIL_CLOSED_MISSING_RPC_AND_SAFE_ROLLBACK', async () => {
   assert.doesNotMatch(signSrc, /reserveErr\.code !== '42883'/)
   assert.match(signSrc, /reserveErr\.code === '42883' \|\| reserveErr\.code === 'PGRST202'[\s\S]*503/)
   assert.doesNotMatch(verifyEdgeSrc, /markRegErr\.code !== '42883'/)
-  assert.match(verifyEdgeSrc, /markRegErr\.code === '42883' \|\| markRegErr\.code === 'PGRST202'[\s\S]*503/)
+  assert.match(verifyEdgeSrc, /Registration claim rejected or uncertain; asset preserved\./)
   assert.match(sharedSrc, /Required database lease-guard RPC \(Migration 005\/006\) is missing/)
   assert.match(rollback006, /Rollback blocked to prevent data\/cleanup loss/)
   assert.match(rollback006, /WHERE status <> 'cleaned'/)
@@ -821,12 +823,12 @@ await runCase('SEC-BEH-06_TRUSTED_PUBLICATION_FINALIZATION', async () => {
   assert.match(mig006, /Publication generation cannot regress/)
   assert.match(mig006, /Immutable cloudinary_asset_id mismatch during publication finalization/)
 
-  // Edge Functions perform completion & project_media DB writes through serviceClient after admin verification
+  // Edge Functions perform completion via trusted serviceClient RPCs (SEC-07 + SEC-16 + SEC-17a fail-closed 503)
   assert.match(verifyEdgeSrc, /auth\.serviceClient!\.rpc\(\s*'complete_project_publication_op'/)
   assert.match(verifyEdgeSrc, /p_admin_user_id:\s*auth\.user\.id/)
-  assert.match(verifyEdgeSrc, /auth\.serviceClient\s*\.from\('project_media'\)\s*\.insert\(/)
-  assert.match(verifyEdgeSrc, /auth\.serviceClient\s*\.from\('project_media'\)\s*\.update\(/)
-  assert.match(deleteEdgeSrc, /auth\.serviceClient\s*\.from\('project_media'\)\s*\.delete\(\)/)
+  assert.match(verifyEdgeSrc, /auth\.serviceClient\.rpc\('finalize_project_upload_registration'/)
+  assert.match(deleteEdgeSrc, /if \(action === 'delete_media'\)[\s\S]*503/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.complete_media_deletion_op\(uuid,uuid,uuid,uuid,jsonb\) TO service_role;/)
 
   // Rollback restores 10-arg 004 signature cleanly
   const rollback006Sql = fs.readFileSync(
@@ -915,6 +917,253 @@ await runCase('SEC-BEH-09_STAGING_HARNESS_PRODUCTION_REFUSAL', async () => {
   assert.match(stgPy, /sslmode.*verify-full/)
   assert.match(stgPy, /STG-03_TWO_SESSION_CLOCK_EXPIRY/)
   assert.match(stgPy, /STG-05_DELETION_AND_TWO_SESSION_TOMBSTONE_CLAIM/)
+})
+
+// SEC-17a (I1): Exclusive Individual Media Deletion Authority Contract & Cross-Op Guards
+await runCase('SEC-17A_MEDIA_DELETION_AUTHORITY_AND_GUARDS', async () => {
+  assert.match(mig006, /CREATE TABLE IF NOT EXISTS public\.media_deletion_ops/)
+  assert.match(mig006, /uq_media_deletion_active_per_project[\s\S]*WHERE status IN \('in_progress', 'recovery_required'\)/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.acquire_media_deletion_op\(uuid,uuid,uuid,uuid,integer\) TO service_role;/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.authorize_media_deletion_destroy\(uuid,uuid,uuid,uuid\) TO service_role;/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.complete_media_deletion_op\(uuid,uuid,uuid,uuid,jsonb\) TO service_role;/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.mark_media_deletion_recovery_required\(uuid,uuid,uuid,uuid,text\) TO service_role;/)
+  assert.match(mig006, /external_destroy_authorized_at IS NOT NULL THEN 'recovery_required'/)
+  assert.match(mig006, /Asset is shared or referenced by another media record; deletion blocked\./)
+  // Cross-op blocking in trigger & workflow RPCs
+  assert.match(mig006, /Media mutations are blocked during active or unresolved individual media deletion\./)
+  assert.match(mig006, /media_deletion_active_or_recovery_required/)
+  assert.match(mig006, /Cover changes are blocked during active or unresolved individual media deletion\./)
+  assert.match(mig006, /Gallery reordering is blocked during active or unresolved individual media deletion\./)
+  // delete_media remains fail-closed HTTP 503
+  assert.match(deleteEdgeSrc, /if \(action === 'delete_media'\)[\s\S]*503/)
+  // Rollback symmetry
+  assert.match(rollback006, /DROP TABLE IF EXISTS public\.media_deletion_ops;/)
+  assert.match(rollback006, /unresolved_media_deletions/)
+})
+
+// SEC-17c (I2): Controlled Interrupted Upload Registration Recovery Contract & Guards
+await runCase('SEC-17C_REGISTRATION_RECOVERY_AUTHORITY_AND_OUTCOMES', async () => {
+  assert.match(mig006, /recovery_operation_id uuid/)
+  assert.match(mig006, /recovery_lease_expires_at timestamptz/)
+  assert.match(mig006, /recovery_attempts integer NOT NULL DEFAULT 0/)
+  assert.match(mig006, /'matched_completed',[\s\S]*'identity_mismatch',[\s\S]*'asset_not_found',[\s\S]*'uncertain',[\s\S]*'already_registered'/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.acquire_project_upload_registration_recovery\(uuid,uuid,uuid,uuid,integer\) TO service_role;/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.complete_project_upload_registration_recovery\(uuid,uuid,uuid,uuid,text,jsonb,boolean,text\) TO service_role;/)
+  assert.match(mig006, /Recovery authority token is stale, expired, or invalid\./)
+  assert.match(mig006, /Non-completing outcomes MUST preserve status = 'recovery_required'/)
+  // Edge helper wired without exposing HTTP route prematurely
+  assert.match(verifyEdgeSrc, /export async function recoverFencedUploadRegistrationInternal/)
+  assert.match(verifyEdgeSrc, /Never destroy assets or release recovery authority in a finally block\./)
+  assert.match(verifyEdgeSrc, /if \(action === 'reconcile_project'\)[\s\S]*503/)
+  // Rollback symmetry
+  assert.match(rollback006, /unresolved_registrations/)
+  assert.match(rollback006, /DROP FUNCTION IF EXISTS public\.complete_project_upload_registration_recovery/)
+  assert.match(rollback006, /DROP FUNCTION IF EXISTS public\.acquire_project_upload_registration_recovery/)
+})
+
+// SEC-17c (I2): Behavioral simulation of all 5 recovery outcomes + stale fencing + cross-op conflicts
+await runCase('SEC-17C_REGISTRATION_RECOVERY_STATE_MACHINE_SIM', async () => {
+  const simulateRecovery = () => {
+    let auth = {
+      status: 'recovery_required',
+      regOpId: 'reg-fenced-1',
+      adminId: 'admin-1',
+      assetId: 'asset-abc',
+      version: 100,
+      publicId: 'ksa/projects/p1/draft/u1',
+      recoveryOpId: null,
+      recoveryExpiresAt: 0,
+      registeredMediaId: null,
+      outcome: null,
+    }
+    let projectBusy = false
+    let mediaDeleteActive = false
+    let mediaRows = []
+
+    const acquire = ({ opId, adminId, now = 1000, ttl = 90 }) => {
+      if (adminId !== auth.adminId) return { errorCode: '42501' }
+      if (projectBusy || mediaDeleteActive) return { acquired: false, conflict: true, reason: 'conflicting_project_operation_active' }
+      if (auth.status === 'registered' && auth.registeredMediaId) return { acquired: false, alreadyCompleted: true }
+      if (auth.status !== 'recovery_required' || auth.regOpId !== opId) return { errorCode: '40001' }
+      if (auth.recoveryOpId && auth.recoveryExpiresAt > now) return { acquired: false, conflict: true, reason: 'recovery_already_in_progress' }
+      auth.recoveryOpId = `rec-${now}`
+      auth.recoveryExpiresAt = now + ttl
+      return { acquired: true, recoveryOpId: auth.recoveryOpId }
+    }
+
+    const complete = ({ recOpId, adminId, outcome, media, now = 1010 }) => {
+      if (adminId !== auth.adminId) return { errorCode: '42501' }
+      if (auth.status === 'registered' && (outcome === 'matched_completed' || outcome === 'already_registered')) {
+        return { ok: true, idempotentReplay: true, outcome: 'already_registered' }
+      }
+      if (auth.status !== 'recovery_required' || auth.recoveryOpId !== recOpId || auth.recoveryExpiresAt <= now) {
+        return { errorCode: '40001' }
+      }
+      if (projectBusy || mediaDeleteActive) return { errorCode: '40001' }
+      if (outcome === 'identity_mismatch' || outcome === 'asset_not_found' || outcome === 'uncertain') {
+        auth.outcome = outcome
+        auth.recoveryOpId = null
+        auth.recoveryExpiresAt = 0
+        return { ok: false, resolved: false, outcome, registrationStatus: 'recovery_required', projectLockRetained: true }
+      }
+      if (outcome === 'matched_completed') {
+        if (!media || media.assetId !== auth.assetId || media.version !== auth.version || media.publicId !== auth.publicId) {
+          return { errorCode: '22023' }
+        }
+        const row = { id: 'm1', ...media }
+        mediaRows.push(row)
+        auth.status = 'registered'
+        auth.registeredMediaId = row.id
+        auth.outcome = 'matched_completed'
+        auth.recoveryOpId = null
+        auth.recoveryExpiresAt = 0
+        return { ok: true, resolved: true, outcome: 'matched_completed', media: row }
+      }
+      return { errorCode: '22023' }
+    }
+
+    return { acquire, complete, getAuth: () => auth, setBusy: (v) => { projectBusy = v }, setDel: (v) => { mediaDeleteActive = v }, getMedia: () => mediaRows }
+  }
+
+  const s = simulateRecovery()
+  // Unauthorized admin rejected
+  assert.equal(s.acquire({ opId: 'reg-fenced-1', adminId: 'admin-2' }).errorCode, '42501')
+  // Wrong/stale registration op ID rejected
+  assert.equal(s.acquire({ opId: 'reg-old', adminId: 'admin-1' }).errorCode, '40001')
+  // Active media deletion blocks recovery
+  s.setDel(true)
+  assert.equal(s.acquire({ opId: 'reg-fenced-1', adminId: 'admin-1' }).conflict, true)
+  s.setDel(false)
+  // Valid acquire + duplicate rejection
+  const r1 = s.acquire({ opId: 'reg-fenced-1', adminId: 'admin-1', now: 1000 })
+  assert.equal(r1.acquired, true)
+  assert.equal(s.acquire({ opId: 'reg-fenced-1', adminId: 'admin-1', now: 1010 }).reason, 'recovery_already_in_progress')
+  // Uncertain outcome retains recovery_required & project lock
+  const u1 = s.complete({ recOpId: r1.recoveryOpId, adminId: 'admin-1', outcome: 'uncertain', now: 1020 })
+  assert.equal(u1.registrationStatus, 'recovery_required')
+  assert.equal(u1.projectLockRetained, true)
+  // Re-acquire after uncertain + asset_not_found retains lock
+  const r2 = s.acquire({ opId: 'reg-fenced-1', adminId: 'admin-1', now: 1030 })
+  assert.equal(s.complete({ recOpId: r2.recoveryOpId, adminId: 'admin-1', outcome: 'asset_not_found', now: 1040 }).registrationStatus, 'recovery_required')
+  // Stale recovery token rejected
+  const r3 = s.acquire({ opId: 'reg-fenced-1', adminId: 'admin-1', now: 1050 })
+  assert.equal(s.complete({ recOpId: r2.recoveryOpId, adminId: 'admin-1', outcome: 'matched_completed', now: 1060 }).errorCode, '40001')
+  // Identity mismatch rejected (asset ID, version, public ID)
+  assert.equal(s.complete({ recOpId: r3.recoveryOpId, adminId: 'admin-1', outcome: 'matched_completed', media: { assetId: 'EVIL', version: 100, publicId: 'ksa/projects/p1/draft/u1' }, now: 1060 }).errorCode, '22023')
+  assert.equal(s.complete({ recOpId: r3.recoveryOpId, adminId: 'admin-1', outcome: 'matched_completed', media: { assetId: 'asset-abc', version: 999, publicId: 'ksa/projects/p1/draft/u1' }, now: 1060 }).errorCode, '22023')
+  // Expired lease rejected
+  assert.equal(s.complete({ recOpId: r3.recoveryOpId, adminId: 'admin-1', outcome: 'matched_completed', media: { assetId: 'asset-abc', version: 100, publicId: 'ksa/projects/p1/draft/u1' }, now: 2000 }).errorCode, '40001')
+  // Re-acquire after expiry + matching asset completion + idempotent replay
+  const r4 = s.acquire({ opId: 'reg-fenced-1', adminId: 'admin-1', now: 2010 })
+  const c1 = s.complete({ recOpId: r4.recoveryOpId, adminId: 'admin-1', outcome: 'matched_completed', media: { assetId: 'asset-abc', version: 100, publicId: 'ksa/projects/p1/draft/u1' }, now: 2020 })
+  assert.equal(c1.ok, true)
+  assert.equal(s.getMedia().length, 1)
+  assert.equal(s.complete({ recOpId: r4.recoveryOpId, adminId: 'admin-1', outcome: 'already_registered', now: 2030 }).idempotentReplay, true)
+})
+
+// SEC-17b (I3): Media deletion recovery & cancellation contract + behavioral simulation
+await runCase('SEC-17B_MEDIA_DELETION_RECOVERY_AUTHORITY_AND_GUARDS', async () => {
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.cancel_expired_unauthorized_media_deletion_op\(uuid,uuid,uuid,uuid,text\) TO service_role;/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.acquire_media_deletion_recovery_op\(uuid,uuid,uuid,uuid,integer\) TO service_role;/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.complete_media_deletion_recovery_op\(uuid,uuid,uuid,uuid,uuid,text,jsonb,text\) TO service_role;/)
+  assert.match(mig006, /External destroy was authorized; controlled recovery is required\./)
+  assert.match(mig006, /Per-variant destruction verification evidence is required\./)
+  assert.match(mig006, /Verified per-variant absence evidence is required\./)
+  assert.match(mig006, /Media row identity changed; replacement preserved\./)
+  assert.match(mig006, /Project workflow\/cover updates are blocked during active or unresolved individual media deletion\./)
+  assert.match(verifyEdgeSrc, /export async function recoverMediaDeletionOpInternal/)
+  assert.match(rollback006, /DROP FUNCTION IF EXISTS public\.complete_media_deletion_recovery_op/)
+  assert.match(rollback006, /DROP FUNCTION IF EXISTS public\.acquire_media_deletion_recovery_op/)
+  assert.match(rollback006, /DROP FUNCTION IF EXISTS public\.cancel_expired_unauthorized_media_deletion_op/)
+})
+
+// SEC-17d (I4): Retired asset cleanup authority & eligibility simulation
+await runCase('SEC-17D_RETIRED_ASSET_CLEANUP_AUTHORITY_AND_GUARDS', async () => {
+  assert.match(mig006, /CREATE TABLE IF NOT EXISTS public\.retired_asset_cleanup_ops/)
+  assert.match(mig006, /uq_retired_asset_cleanup_active_public_id/)
+  assert.match(mig006, /uq_retired_asset_cleanup_active_asset_id/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.acquire_retired_asset_cleanup_op\(uuid,uuid,uuid,text,text,text,text,bigint,uuid,integer\) TO service_role;/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.complete_retired_asset_cleanup_op\(uuid,uuid,uuid,text,jsonb,text\) TO service_role;/)
+  assert.match(mig006, /Asset is actively referenced by project_media; cleanup blocked\./)
+  assert.match(mig006, /Asset is actively referenced by a cover image; cleanup blocked\./)
+  assert.match(mig006, /Outstanding upload authorization overlaps retired asset identity\./)
+  assert.match(mig006, /Cannot cancel retired cleanup after external destroy authorization\./)
+  assert.match(verifyEdgeSrc, /export async function cleanupRetiredAssetInternal/)
+  assert.match(rollback006, /unresolved_retired_cleanups/)
+  assert.match(rollback006, /DROP TABLE IF EXISTS public\.retired_asset_cleanup_ops;/)
+  // Fail-closed 503 guards remain active
+  assert.match(deleteEdgeSrc, /if \(action === 'delete_media'\)[\s\S]*503/)
+  assert.match(verifyEdgeSrc, /if \(action === 'reconcile_project'\)[\s\S]*503/)
+})
+
+// I5 (SEC-10/11): Controlled publication & unpublication recovery contract + state machine simulation
+await runCase('SEC-10_11_I5_PUBLICATION_RECOVERY_CONTRACT_AND_SIM', async () => {
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.cancel_expired_unstarted_project_publication_op\(uuid,uuid,uuid,text\) TO service_role;/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.acquire_project_publication_recovery_op\(uuid,uuid,uuid,integer\) TO service_role;/)
+  assert.match(mig006, /GRANT EXECUTE ON FUNCTION public\.complete_project_publication_recovery_op\(uuid,uuid,uuid,uuid,text,text,bigint,jsonb,jsonb,text\) TO service_role;/)
+  assert.match(mig006, /External publication mutation was authorized; controlled recovery is required\./)
+  assert.match(mig006, /Publication generation cannot regress during recovery\./)
+  assert.match(mig006, /Verified per-asset evidence is required for publication recovery completion\./)
+  assert.match(verifyEdgeSrc, /export async function recoverPublicationOpInternal/)
+  assert.match(rollback006, /unresolved_pub_recoveries/)
+  assert.match(rollback006, /DROP FUNCTION IF EXISTS public\.complete_project_publication_recovery_op/)
+  assert.match(rollback006, /DROP FUNCTION IF EXISTS public\.acquire_project_publication_recovery_op/)
+  assert.match(rollback006, /DROP FUNCTION IF EXISTS public\.cancel_expired_unstarted_project_publication_op/)
+  // Legacy unsafe abort RPC remains disabled
+  assert.match(mig006, /Legacy publication abort is disabled; verified recovery is required\./)
+
+  // State machine simulation
+  const sim = {
+    status: 'in_progress',
+    authorizedAt: null,
+    lockExpiresAt: 100,
+    generation: 2,
+    recoveryOpId: null,
+    recoveryExpiresAt: 0,
+    projectState: 'publishing',
+    cancel(now) {
+      if (this.authorizedAt) return '40001'
+      if (this.lockExpiresAt > now) return '40001'
+      this.status = 'failed'
+      this.projectState = 'idle'
+      return 'cancelled_unstarted'
+    },
+    acquireRecovery(now, ttl = 90) {
+      if (!this.authorizedAt) return '40001'
+      if (this.status === 'in_progress' && this.lockExpiresAt > now) return 'conflict'
+      if (this.recoveryOpId && this.recoveryExpiresAt > now) return 'recovery_already_in_progress'
+      this.recoveryOpId = `pub-rec-${now}`
+      this.recoveryExpiresAt = now + ttl
+      this.projectState = 'recovery_required'
+      return this.recoveryOpId
+    },
+    completeRecovery(recId, outcome, newGen, checkedAssets, now) {
+      if (this.recoveryOpId !== recId || this.recoveryExpiresAt <= now) return '40001'
+      if (outcome === 'partial_transition' || outcome === 'missing_asset' || outcome === 'identity_mismatch' || outcome === 'uncertain') {
+        this.recoveryOpId = null
+        this.recoveryExpiresAt = 0
+        this.projectState = 'recovery_required'
+        return 'recovery_required'
+      }
+      if (!checkedAssets?.length || newGen < this.generation) return '22023'
+      this.status = 'completed'
+      this.generation = newGen
+      this.recoveryOpId = null
+      this.projectState = outcome === 'fully_published' ? 'published' : 'idle'
+      return this.projectState
+    },
+  }
+  assert.equal(sim.cancel(50), '40001') // unexpired
+  sim.authorizedAt = 80
+  assert.equal(sim.cancel(200), '40001') // authorized — MUST block cancel
+  assert.equal(sim.acquireRecovery(90), 'conflict') // active lease
+  const r1 = sim.acquireRecovery(200)
+  assert.equal(sim.acquireRecovery(210), 'recovery_already_in_progress')
+  assert.equal(sim.completeRecovery(r1, 'partial_transition', 3, ['a1'], 220), 'recovery_required')
+  const r2 = sim.acquireRecovery(230)
+  assert.equal(sim.completeRecovery(r1, 'fully_published', 3, ['a1'], 240), '40001') // stale token
+  assert.equal(sim.completeRecovery(r2, 'fully_published', 1, ['a1'], 240), '22023') // generation regress
+  assert.equal(sim.completeRecovery(r2, 'fully_published', 3, ['a1'], 240), 'published')
 })
 
 const passedCount = results.filter((r) => r.passed).length
