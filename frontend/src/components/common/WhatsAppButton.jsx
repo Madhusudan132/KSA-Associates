@@ -66,7 +66,7 @@ export default function WhatsAppButton() {
           aria-label={`WhatsApp contact for ${siteConfig.brand.shortName} is not configured`}
           className={`${circleBaseClasses} cursor-not-allowed`}
         >
-          <WhatsAppIcon size={28} strokeWidth={1.9} className="text-white" />
+<WhatsAppIcon size={30} className="text-white shrink-0" />
         </button>
       </div>
     )
@@ -84,7 +84,7 @@ export default function WhatsAppButton() {
         aria-hidden={hiddenDuringExhibition}
         className={`${circleBaseClasses} cursor-pointer`}
       >
-        <WhatsAppIcon size={28} strokeWidth={1.9} className="text-white" />
+<WhatsAppIcon size={30} className="text-white shrink-0" />
       </a>
     </div>
   )
