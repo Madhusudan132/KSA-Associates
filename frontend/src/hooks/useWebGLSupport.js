@@ -1,8 +1,14 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+
+// Module-level cache prevents duplicate temporary WebGL context probes (including under React StrictMode)
+let cachedProbe = null
 
 function detectWebGLAvailability() {
+  if (cachedProbe) return cachedProbe
+
   if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return { supported: false, version: null, rendererHint: null }
+    cachedProbe = { supported: false, version: null, rendererHint: null }
+    return cachedProbe
   }
 
   try {
@@ -10,7 +16,8 @@ function detectWebGLAvailability() {
     const gl2 = canvas.getContext('webgl2', { powerPreference: 'high-performance' })
     const gl = gl2 || canvas.getContext('webgl', { powerPreference: 'high-performance' })
     if (!gl) {
-      return { supported: false, version: null, rendererHint: null }
+      cachedProbe = { supported: false, version: null, rendererHint: null }
+      return cachedProbe
     }
 
     let rendererHint = null
@@ -29,20 +36,37 @@ function detectWebGLAvailability() {
       loseExt.loseContext()
     }
 
-    return {
+    cachedProbe = {
       supported: true,
       version: gl2 ? 2 : 1,
       rendererHint,
     }
+    return cachedProbe
   } catch {
-    return { supported: false, version: null, rendererHint: null }
+    cachedProbe = { supported: false, version: null, rendererHint: null }
+    return cachedProbe
   }
 }
 
-export function useWebGLSupport() {
-  const [probe] = useState(() => detectWebGLAvailability())
+export function useWebGLSupport({ defer = false } = {}) {
+  const [probe, setProbe] = useState(() => (defer ? cachedProbe : detectWebGLAvailability()))
   const [contextLost, setContextLost] = useState(false)
   const [runtimeFailed, setRuntimeFailed] = useState(false)
+
+  useEffect(() => {
+    if (defer || probe) return undefined
+    let active = true
+    const result = detectWebGLAvailability()
+    const rafId = requestAnimationFrame(() => {
+      if (active) {
+        setProbe(result)
+      }
+    })
+    return () => {
+      active = false
+      cancelAnimationFrame(rafId)
+    }
+  }, [defer, probe])
 
   const handleContextLost = useCallback(() => {
     setContextLost(true)
@@ -56,11 +80,14 @@ export function useWebGLSupport() {
     setRuntimeFailed(true)
   }, [])
 
+  const resolvedSupported = probe ? probe.supported : true
+
   return {
-    isSupported: probe.supported && !contextLost && !runtimeFailed,
-    hasHardwareSupport: probe.supported,
-    webglVersion: probe.version,
-    rendererHint: probe.rendererHint,
+    isSupported: resolvedSupported && !contextLost && !runtimeFailed,
+    hasHardwareSupport: probe ? probe.supported : null,
+    probeCompleted: Boolean(probe),
+    webglVersion: probe?.version ?? null,
+    rendererHint: probe?.rendererHint ?? null,
     contextLost,
     runtimeFailed,
     handleContextLost,

@@ -9,6 +9,12 @@ gsap.registerPlugin(ScrollTrigger)
 
 const getNavbarOffset = () => (typeof window !== 'undefined' && window.innerWidth >= 1024 ? -92 : -80)
 
+const isTouchOnlyMobile = () => {
+  if (typeof window === 'undefined') return false
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false
+  return coarsePointer && window.innerWidth < 768
+}
+
 export function SmoothScrollProvider({ children }) {
   const reducedMotion = useReducedMotion()
   const lenisRef = useRef(null)
@@ -16,9 +22,8 @@ export function SmoothScrollProvider({ children }) {
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
 
-    if (reducedMotion) {
+    if (reducedMotion || isTouchOnlyMobile()) {
       lenisRef.current = null
-      ScrollTrigger.refresh()
       return undefined
     }
 
@@ -43,8 +48,6 @@ export function SmoothScrollProvider({ children }) {
     lenis.on('scroll', onLenisScroll)
     gsap.ticker.add(onTick)
     gsap.ticker.lagSmoothing(0)
-
-    ScrollTrigger.refresh()
 
     return () => {
       gsap.ticker.remove(onTick)

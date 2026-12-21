@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { useLocation } from 'react-router-dom'
@@ -9,13 +9,18 @@ import HeroSection from '../components/home/HeroSection'
 import SectorsSection from '../components/home/SectorsSection'
 import SelectedWorkSection from '../components/home/SelectedWorkSection'
 import ServicesSection from '../components/home/ServicesSection'
-import ArchitectureStaticExhibition from '../components/three/ArchitectureStaticExhibition'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useSmoothScroll } from '../hooks/useSmoothScroll'
+import { useDocumentMetadata } from '../lib/seo'
+
+const ArchitectureStaticExhibition = lazy(() =>
+  import('../components/three/ArchitectureStaticExhibition')
+)
 
 gsap.registerPlugin(ScrollTrigger)
 
 export default function HomePage() {
+  useDocumentMetadata({ path: '/' })
   const location = useLocation()
   const { scrollTo } = useSmoothScroll()
   const reducedMotion = useReducedMotion()
@@ -68,7 +73,11 @@ export default function HomePage() {
     <>
       <HeroSection onStaticFallbackChange={setShowStaticExhibition} />
 
-      {showStaticExhibition && <ArchitectureStaticExhibition />}
+      {showStaticExhibition && (
+        <Suspense fallback={null}>
+          <ArchitectureStaticExhibition />
+        </Suspense>
+      )}
 
       <div ref={publicSectionsRef}>
         <SelectedWorkSection />

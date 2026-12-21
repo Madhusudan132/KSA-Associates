@@ -25,19 +25,69 @@ export default function ArchitectureExperience({
   const stageTextRef = useRef(null)
 
   const reducedMotion = useReducedMotion()
-  const webgl = useWebGLSupport()
   const quality = useAdaptiveQuality(containerRef)
   const [hasFirstFrame, setHasFirstFrame] = useState(false)
+  const [sceneActivated, setSceneActivated] = useState(false)
 
-  const shouldUseWebGL = webgl.isSupported && !reducedMotion
+  const requiresInteractionFor3D =
+    quality.isMobile ||
+    quality.tier === 'low' ||
+    (typeof navigator !== 'undefined' && navigator.connection?.saveData === true)
+
+  // Defer temporary WebGL context probe until scene activation is permitted (avoids synchronous mobile startup probe)
+  const webgl = useWebGLSupport({ defer: reducedMotion || (requiresInteractionFor3D && !sceneActivated) })
+  const shouldUseWebGL = !reducedMotion && webgl.isSupported
 
   useEffect(() => {
-    if (shouldUseWebGL && typeof window !== 'undefined' && typeof performance !== 'undefined') {
+    if (reducedMotion || !webgl.isSupported || sceneActivated || typeof window === 'undefined') {
+      return undefined
+    }
+
+    if (!requiresInteractionFor3D) {
+      let innerRaf = 0
+      const outerRaf = requestAnimationFrame(() => {
+        innerRaf = requestAnimationFrame(() => {
+          setSceneActivated(true)
+        })
+      })
+      return () => {
+        cancelAnimationFrame(outerRaf)
+        cancelAnimationFrame(innerRaf)
+      }
+    }
+
+    const activateOnIntent = () => {
+      setSceneActivated(true)
+    }
+
+    const handleScroll = () => {
+      if (window.scrollY > 12) {
+        setSceneActivated(true)
+      }
+    }
+
+    window.addEventListener('pointerdown', activateOnIntent, { passive: true, once: true })
+    window.addEventListener('touchstart', activateOnIntent, { passive: true, once: true })
+    window.addEventListener('keydown', activateOnIntent, { passive: true, once: true })
+    window.addEventListener('wheel', activateOnIntent, { passive: true, once: true })
+    window.addEventListener('scroll', handleScroll, { passive: true })
+
+    return () => {
+      window.removeEventListener('pointerdown', activateOnIntent)
+      window.removeEventListener('touchstart', activateOnIntent)
+      window.removeEventListener('keydown', activateOnIntent)
+      window.removeEventListener('wheel', activateOnIntent)
+      window.removeEventListener('scroll', handleScroll)
+    }
+  }, [reducedMotion, requiresInteractionFor3D, sceneActivated, webgl.isSupported])
+
+  useEffect(() => {
+    if (shouldUseWebGL && sceneActivated && typeof window !== 'undefined' && typeof performance !== 'undefined') {
       if (window.__KSA_ARCH_MOUNT_MS__ == null) {
         window.__KSA_ARCH_MOUNT_MS__ = performance.now()
       }
     }
-  }, [shouldUseWebGL])
+  }, [sceneActivated, shouldUseWebGL])
 
   useEffect(() => {
     if (typeof onCapabilityChange === 'function') {
@@ -144,7 +194,7 @@ export default function ArchitectureExperience({
     webgl.handleRuntimeFailure()
   }, [webgl])
 
-  const showLiveScene = shouldUseWebGL && hasFirstFrame
+  const showLiveScene = shouldUseWebGL && sceneActivated && hasFirstFrame
 
   return (
     <div
@@ -152,8 +202,8 @@ export default function ArchitectureExperience({
       data-arch-mode={showLiveScene ? 'webgl' : 'fallback'}
       className={`relative w-full h-full bg-transparent overflow-hidden select-none ${className}`}
     >
-      {/* Real-time full-stage WebGL scene */}
-      {shouldUseWebGL && (
+      {/* Real-time full-stage WebGL scene (deferred until after initial paint on desktop, or first interaction/scroll on mobile) */}
+      {shouldUseWebGL && sceneActivated && (
         <div
           aria-label="Interactive 3D architectural study of the contemporary KSA villa"
           role="img"

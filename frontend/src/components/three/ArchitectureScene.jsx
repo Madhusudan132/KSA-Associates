@@ -316,15 +316,15 @@ export default function ArchitectureScene({
   return (
     <Canvas
       dpr={dpr}
-      shadows={!simplifiedLighting}
+      shadows={!simplifiedLighting ? 'percentage' : false}
       frameloop={shouldRender ? 'demand' : 'never'}
-      gl={{
-        antialias,
-        alpha: true,
-        powerPreference: 'high-performance',
-        toneMapping: THREE.ACESFilmicToneMapping,
-        toneMappingExposure: 0.94,
-      }}
+  gl={{
+  antialias,
+  alpha: true,
+  powerPreference: 'high-performance',
+  toneMapping: THREE.ACESFilmicToneMapping,
+  toneMappingExposure: 0.94,
+}}
       onCreated={handleCreated}
       onError={handlePointerError}
       className="w-full h-full block bg-transparent pointer-events-none"

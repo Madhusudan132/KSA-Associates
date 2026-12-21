@@ -1,41 +1,79 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { siteConfig } from '../../config/siteConfig'
-import { fetchFeaturedPublishedProjects } from '../../services/projectsService'
 import SectionHeading from '../common/SectionHeading'
 import ProjectEmptyState from '../projects/ProjectEmptyState'
 import ProjectGrid from '../projects/ProjectGrid'
 
 export default function SelectedWorkSection({ projects = null }) {
   const location = useLocation()
+  const sectionRef = useRef(null)
+  const fetchStartedRef = useRef(false)
   const [featuredProjects, setFeaturedProjects] = useState([])
   const [loaded, setLoaded] = useState(Array.isArray(projects))
 
   useEffect(() => {
-    let active = true
-    if (Array.isArray(projects)) {
+    if (Array.isArray(projects) || fetchStartedRef.current) {
       return undefined
     }
 
-    fetchFeaturedPublishedProjects({ limit: 4 })
-      .then((items) => {
-        if (active) {
-          setFeaturedProjects(items)
-          setLoaded(true)
+    let active = true
+    let observer = null
+
+    const loadProjects = () => {
+      if (fetchStartedRef.current) return
+      fetchStartedRef.current = true
+      observer?.disconnect()
+
+      import('../../services/projectsService')
+        .then(({ fetchFeaturedPublishedProjects }) => fetchFeaturedPublishedProjects({ limit: 4 }))
+        .then((items) => {
+          if (active) {
+            setFeaturedProjects(items)
+            setLoaded(true)
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setFeaturedProjects([])
+            setLoaded(true)
+          }
+        })
+    }
+
+    // Load immediately if navigating directly to #work or if IntersectionObserver is unavailable
+    if (location.hash === '#work' || typeof IntersectionObserver === 'undefined') {
+      loadProjects()
+      return () => {
+        active = false
+      }
+    }
+
+    const target = sectionRef.current
+    if (!target) {
+      loadProjects()
+      return () => {
+        active = false
+      }
+    }
+
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadProjects()
         }
-      })
-      .catch(() => {
-        if (active) {
-          setFeaturedProjects([])
-          setLoaded(true)
-        }
-      })
+      },
+      { rootMargin: '300px 0px' }
+    )
+
+    observer.observe(target)
 
     return () => {
       active = false
+      observer?.disconnect()
     }
-  }, [projects])
+  }, [location.hash, projects])
 
   const displayProjects = Array.isArray(projects) ? projects : featuredProjects
   const hasProjects = displayProjects.length > 0
@@ -46,6 +84,7 @@ export default function SelectedWorkSection({ projects = null }) {
   return (
     <section
       id="work"
+      ref={sectionRef}
       aria-labelledby="selected-work-heading"
       className="ksa-section-anchor py-20 sm:py-28 lg:py-32 border-b border-ksa-border bg-ksa-black"
     >

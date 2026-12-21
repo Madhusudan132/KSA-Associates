@@ -23,6 +23,7 @@ export default function PublicLayout() {
       }
     }
 
+    // Coalesce ScrollTrigger refresh on route changes into a single frame
     const rafId = requestAnimationFrame(() => {
       ScrollTrigger.refresh()
     })

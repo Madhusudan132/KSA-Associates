@@ -31,18 +31,28 @@ export default function ArchitectureFallback({ variant = 'assembled', className 
   }
 
   return (
-    <img
-      src={sources.desktop}
-      srcSet={`${sources.mobile} 800w, ${sources.desktop} 1600w`}
-      sizes="(max-width: 768px) 94vw, (max-width: 1280px) 88vw, 1120px"
-      alt="Contemporary two-storey architectural villa with exposed concrete slabs, walnut vertical timber cladding, floor-to-ceiling glazing, and landscaped basalt plinth"
-      width={1600}
-      height={900}
-      loading="eager"
-      decoding="async"
-      fetchPriority="high"
-      onError={() => setFailed(true)}
-      className={`w-full h-full object-contain block select-none bg-transparent ${className}`}
-    />
+    <picture className="block w-full h-full">
+      <source
+        media="(max-width: 767px)"
+        srcSet={sources.mobile}
+        type="image/webp"
+      />
+      <source
+        media="(min-width: 768px)"
+        srcSet={sources.desktop}
+        type="image/webp"
+      />
+      <img
+        src={sources.desktop}
+        alt="Contemporary two-storey architectural villa with exposed concrete slabs, walnut vertical timber cladding, floor-to-ceiling glazing, and landscaped basalt plinth"
+        width={1600}
+        height={900}
+        loading="eager"
+        decoding="async"
+        fetchPriority="high"
+        onError={() => setFailed(true)}
+        className={`w-full h-full object-contain block select-none bg-transparent ${className}`}
+      />
+    </picture>
   )
 }

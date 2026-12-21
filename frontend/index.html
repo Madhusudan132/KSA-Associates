@@ -4,6 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#000000" />
+    <meta
+      name="description"
+      content="Koushal Suthar &amp; Associates (KSA) is a multidisciplinary architecture, interior design and 3D visualization studio creating purposeful residential and commercial spaces."
+    />
+    <meta
+      property="og:title"
+      content="Koushal Suthar &amp; Associates (KSA) | Architecture · Interiors · Visualization"
+    />
+    <meta
+      property="og:description"
+      content="Koushal Suthar &amp; Associates (KSA) is a multidisciplinary architecture, interior design and 3D visualization studio creating purposeful residential and commercial spaces."
+    />
+    <meta property="og:type" content="website" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
@@ -11,9 +24,17 @@
     <link
       rel="preload"
       as="image"
+      type="image/webp"
+      href="/architecture/fallback/villa-assembled-mobile.webp"
+      media="(max-width: 767px)"
+      fetchpriority="high"
+    />
+    <link
+      rel="preload"
+      as="image"
+      type="image/webp"
       href="/architecture/fallback/villa-assembled-desktop.webp"
-      imagesrcset="/architecture/fallback/villa-assembled-mobile.webp 800w, /architecture/fallback/villa-assembled-desktop.webp 1600w"
-      imagesizes="(max-width: 768px) 94vw, (max-width: 1280px) 88vw, 1040px"
+      media="(min-width: 768px)"
       fetchpriority="high"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -21,7 +42,15 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <title>Koushal Suthar &amp; Associates (KSA) | Architecture · Interiors · Visualization</title>
   </head>
   <body class="bg-black text-[#ECECE8] antialiased selection:bg-[#EC963D] selection:text-black">

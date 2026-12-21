@@ -74,6 +74,7 @@ export default function ProjectDetailPage() {
     description: project?.shortDescription || project?.description || siteConfig.selectedWork.subtitle,
     path: slug ? `/projects/${slug}` : '/projects',
     image: coverUrl && !coverUrl.startsWith('data:') ? coverUrl : '',
+    robots: !loading && !project ? 'noindex, nofollow' : '',
   })
 
   const lightboxItems = useMemo(() => {

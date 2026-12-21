@@ -42,8 +42,16 @@ export default function HeroSection({ onStaticFallbackChange = null }) {
       width: slotRect.width,
       height: slotRect.height,
     }
+    const prev = scrollStateRef.current.slotRect
+    const changed =
+      !prev ||
+      Math.abs(prev.left - nextRect.left) > 0.5 ||
+      Math.abs(prev.top - nextRect.top) > 0.5 ||
+      Math.abs(prev.width - nextRect.width) > 0.5 ||
+      Math.abs(prev.height - nextRect.height) > 0.5
+
     scrollStateRef.current.slotRect = nextRect
-    return nextRect
+    return { rect: nextRect, changed }
   }, [])
 
   const applyHeroOverlayOpacity = useCallback((progress) => {
@@ -73,8 +81,7 @@ export default function HeroSection({ onStaticFallbackChange = null }) {
         .from(headlineRef.current, { y: 22, opacity: 0, duration: 0.6 }, 0.18)
         .from(subtitleRef.current, { y: 16, opacity: 0, duration: 0.48 }, 0.34)
         .from(ctaRef.current, { y: 14, opacity: 0, duration: 0.44 }, 0.48)
-        .from(visualSlotRef.current, { y: 20, opacity: 0, duration: 0.72 }, 0.58)
-        .from(scrollHintRef.current, { y: 10, opacity: 0, duration: 0.42 }, 0.96)
+        .from(scrollHintRef.current, { y: 10, opacity: 0, duration: 0.42 }, 0.72)
 
       if (scrollLineRef.current) {
         gsap.fromTo(
@@ -106,9 +113,11 @@ export default function HeroSection({ onStaticFallbackChange = null }) {
     const handleResize = () => {
       cancelAnimationFrame(rafId)
       rafId = requestAnimationFrame(() => {
-        measureSlotRect()
-        invalidateRef.current?.()
-        ScrollTrigger.refresh()
+        const result = measureSlotRect()
+        if (result?.changed) {
+          invalidateRef.current?.()
+          ScrollTrigger.refresh()
+        }
       })
     }
 
@@ -124,9 +133,11 @@ export default function HeroSection({ onStaticFallbackChange = null }) {
 
     if (document.fonts?.ready) {
       document.fonts.ready.then(() => {
-        measureSlotRect()
-        invalidateRef.current?.()
-        ScrollTrigger.refresh()
+        const result = measureSlotRect()
+        if (result?.changed) {
+          invalidateRef.current?.()
+          ScrollTrigger.refresh()
+        }
       })
     }
 
@@ -197,7 +208,6 @@ export default function HeroSection({ onStaticFallbackChange = null }) {
   const handleModelReady = useCallback(() => {
     measureSlotRect()
     invalidateRef.current?.()
-    ScrollTrigger.refresh()
   }, [measureSlotRect])
 
   const handleExploreClick = (event) => {
