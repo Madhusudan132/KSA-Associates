@@ -629,9 +629,23 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Valid replacement media UUID required.' }, 400)
     }
     if (isVideo && makeCover) return jsonResponse({ error: 'Video cannot become cover.' }, 400)
-    const lookup = await cloudinaryAdminRequest(env, resourceType,
-      `/resources/${resourceType}/${expectedDeliveryType}/${encodeURIComponent(publicId)}`)
-    if (!lookup.ok || !lookup.data) return jsonResponse({ error: 'Unable to verify reserved asset.' }, 409)
+    const lookup = await cloudinaryAdminRequest(
+      env,
+      `/resources/${resourceType}/${expectedDeliveryType}/${encodeURIComponent(publicId)}`,
+      'GET'
+    )
+    if (!lookup.ok || !lookup.data) {
+      console.error(
+        JSON.stringify({
+          event: 'cloudinary_reserved_asset_lookup_failed',
+          operation: 'verify_and_save',
+          resourceType,
+          deliveryType: expectedDeliveryType,
+          providerStatus: lookup.status ?? null,
+        })
+      )
+      return jsonResponse({ error: 'Unable to verify reserved asset.' }, 409)
+    }
     const d = lookup.data
     const assetId = typeof d.asset_id === 'string' ? d.asset_id.trim() : ''
     const format = String(d.format || '').toLowerCase()

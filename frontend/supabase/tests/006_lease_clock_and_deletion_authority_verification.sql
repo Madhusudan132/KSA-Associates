@@ -49,7 +49,9 @@ BEGIN
      OR has_function_privilege('authenticated', 'public.claim_deleted_project_tombstones_for_sweep(uuid,uuid,boolean,integer,integer)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.reconcile_deleted_project_tombstone(uuid,uuid,boolean,text)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.reserve_project_upload_authorization(uuid,text,text,text,text,bigint,uuid)', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'public.mark_project_upload_registered(uuid,text,text,uuid)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.mark_project_upload_registered(uuid,text,text,uuid,text,bigint,text,text,uuid)', 'EXECUTE')
+     OR to_regprocedure('public.mark_project_upload_registered(uuid,text,text,uuid)') IS NOT NULL
+     OR NOT has_function_privilege('service_role', 'public.mark_project_upload_registered(uuid,text,text,uuid,text,bigint,text,text,uuid)', 'EXECUTE')
      OR NOT has_function_privilege('service_role', 'public.complete_project_publication_op(uuid,uuid,text,text,text,bigint,jsonb,jsonb,jsonb,text,uuid)', 'EXECUTE')
      OR NOT has_function_privilege('service_role', 'public.set_cms_mutation_maintenance(boolean,text)', 'EXECUTE')
      OR NOT has_function_privilege('service_role', 'public.complete_project_deletion_recovery(uuid,boolean,uuid)', 'EXECUTE')
@@ -66,9 +68,11 @@ BEGIN
   INSERT INTO public.projects (id, slug, title, sector, publication_status)
   VALUES (v_proj_id, 'tmp-mig006-clock-' || substr(v_proj_id::text, 1, 8), 'Mig 006 Study', 'Residential', 'Draft');
 
+  -- Insert test media fixture as session owner (direct client inserts are blocked by SEC-08;
+  -- automatic API grants are disabled so service_role uses SECURITY DEFINER RPCs instead).
   RESET ROLE;
-  PERFORM set_config('request.jwt.claim.role', 'service_role', true);
-  EXECUTE 'SET LOCAL ROLE service_role';
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
 
   INSERT INTO public.project_media (
     id, project_id, type, url, cloudinary_asset_id, cloudinary_public_id, draft_cloudinary_public_id,
@@ -84,6 +88,8 @@ BEGIN
   );
 
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.sub', v_admin_id::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -162,9 +168,13 @@ BEGIN
   -- 3. Deterministic clock_timestamp() expiry test
   v_res := public.acquire_project_publication_op(v_proj_id, v_op_pub, 'Published', 90);
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   UPDATE public.project_publication_ops SET lock_expires_at = v_txn_start + interval '0.15 seconds' WHERE id = v_op_pub;
   UPDATE public.projects SET active_publication_expires_at = v_txn_start + interval '0.15 seconds' WHERE id = v_proj_id;
   PERFORM pg_catalog.pg_sleep(0.25);
+  PERFORM set_config('request.jwt.claim.sub', v_admin_id::text, true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
   v_err_caught := '';
@@ -194,16 +204,42 @@ BEGIN
   END;
   IF v_err_caught <> '42501' THEN RAISE EXCEPTION 'SEC-07: Authenticated admin directly executed complete_project_publication_op!'; END IF;
 
-  -- SEC-10: Authenticated admin CAN safely abort unstarted op without mutating generation/status
-  v_res := public.abort_unstarted_project_publication_op(v_proj_id, v_op_pub2, 'Verification abort check');
-  IF (v_res->>'aborted')::boolean IS NOT TRUE OR (v_res->>'publicationGeneration')::bigint <> 0 THEN
-    RAISE EXCEPTION 'SEC-10: Safe abort failed: %', v_res;
+  -- SEC-10: Legacy abort_unstarted_project_publication_op MUST be locked down (42501).
+  v_err_caught := '';
+  BEGIN
+    PERFORM public.abort_unstarted_project_publication_op(v_proj_id, v_op_pub2, 'Verification abort check');
+  EXCEPTION WHEN SQLSTATE '42501' THEN v_err_caught := SQLSTATE;
+  END;
+  IF v_err_caught <> '42501' THEN
+    RAISE EXCEPTION 'SEC-10: Legacy abort RPC was not locked down with 42501!';
   END IF;
+
+  -- I5 (SEC-10): Cancel expired unstarted op cleanly via service_role replacement RPC.
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  UPDATE public.project_publication_ops
+  SET lock_expires_at = pg_catalog.clock_timestamp() - interval '2 seconds'
+  WHERE id = v_op_pub2;
+  PERFORM set_config('request.jwt.claim.role', 'service_role', true);
+  EXECUTE 'SET LOCAL ROLE service_role';
+  v_res := public.cancel_expired_unstarted_project_publication_op(v_proj_id, v_op_pub2, v_admin_id, 'Verification unstarted cancel');
+  IF (v_res->>'cancelled')::boolean IS NOT TRUE OR (v_res->>'recoveryOutcome') <> 'cancelled_unstarted' THEN
+    RAISE EXCEPTION 'SEC-10/I5: Safe unstarted cancel failed: %', v_res;
+  END IF;
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.sub', v_admin_id::text, true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
 
   -- SEC-07: Trusted service_role validation of complete_project_publication_op (reject tampered asset_id, accept valid completion)
   v_op_pub2 := gen_random_uuid();
   v_res := public.acquire_project_publication_op(v_proj_id, v_op_pub2, 'Published', 90);
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   EXECUTE 'SET LOCAL ROLE service_role';
 
@@ -239,12 +275,16 @@ BEGIN
 
   -- Generation regression MUST be blocked by SEC-07
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.sub', v_admin_id::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
   v_op_pub2 := gen_random_uuid();
   PERFORM public.acquire_project_publication_op(v_proj_id, v_op_pub2, 'Draft', 90);
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   EXECUTE 'SET LOCAL ROLE service_role';
 
@@ -271,6 +311,8 @@ BEGIN
   -- SEC-09: Server-enforced maintenance gate blocks client/RPC mutations with 55000 while keeping reads active
   PERFORM public.set_cms_mutation_maintenance(true, 'SEC-09 cutover test');
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.sub', v_admin_id::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -292,40 +334,59 @@ BEGIN
   PERFORM 1 FROM public.projects WHERE id = v_proj_id;
 
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   EXECUTE 'SET LOCAL ROLE service_role';
   PERFORM public.set_cms_mutation_maintenance(false, '');
 
   -- 4. Switch to service_role (simulating Edge backend after admin check) to reserve & register uploads
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   EXECUTE 'SET LOCAL ROLE service_role';
 
   PERFORM public.reserve_project_upload_authorization(
     v_proj_id,
-    'ksa/projects/' || v_proj_id::text || '/draft/late-issued',
-    'ksa/projects/' || v_proj_id::text || '/draft/late-issued',
+    'ksa/projects/' || v_proj_id::text || '/draft/00000000-0000-4000-8000-000000000001',
+    'ksa/projects/' || v_proj_id::text || '/draft/00000000-0000-4000-8000-000000000001',
     'image', 'authenticated',
     EXTRACT(EPOCH FROM pg_catalog.clock_timestamp())::bigint,
     v_admin_id
   );
   PERFORM public.reserve_project_upload_authorization(
     v_proj_id,
-    'ksa/projects/' || v_proj_id::text || '/draft/p1',
-    'ksa/projects/' || v_proj_id::text || '/draft/p1',
+    'ksa/projects/' || v_proj_id::text || '/draft/00000000-0000-4000-8000-000000000002',
+    'ksa/projects/' || v_proj_id::text || '/draft/00000000-0000-4000-8000-000000000002',
     'image', 'authenticated',
     EXTRACT(EPOCH FROM pg_catalog.clock_timestamp())::bigint,
     v_admin_id
   );
   PERFORM public.mark_project_upload_registered(
     v_proj_id,
-    'ksa/projects/' || v_proj_id::text || '/draft/p1',
-    'ksa/projects/' || v_proj_id::text || '/draft/p1',
-    v_admin_id
+    'ksa/projects/' || v_proj_id::text || '/draft/00000000-0000-4000-8000-000000000002',
+    'ksa/projects/' || v_proj_id::text || '/draft/00000000-0000-4000-8000-000000000002',
+    v_admin_id,
+    'verify-asset-p1',
+    1,
+    'image',
+    'authenticated',
+    NULL
   );
+  -- Settle auth to 'registered' in test setup so acquire_project_deletion_op verifies outstandingAuthCount=2
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  UPDATE public.project_upload_authorizations
+  SET status = 'registered', registration_completed_at = pg_catalog.clock_timestamp()
+  WHERE project_id = v_proj_id
+    AND public_id = 'ksa/projects/' || v_proj_id::text || '/draft/00000000-0000-4000-8000-000000000002';
 
   -- 5. Acquire exclusive deletion authority as admin + adversarial trigger forgery test
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.sub', v_admin_id::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -345,6 +406,8 @@ BEGIN
 
   -- 6. Expired deletion lock stays blocked -> failed recovery preserves recovery_required -> complete deletion as service_role
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   UPDATE public.project_publication_ops SET lock_expires_at = pg_catalog.clock_timestamp() - interval '10 seconds' WHERE id = v_op_del;
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   EXECUTE 'SET LOCAL ROLE service_role';
@@ -355,6 +418,8 @@ BEGIN
   END IF;
 
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.sub', v_admin_id::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -362,6 +427,8 @@ BEGIN
   IF (v_res->>'acquired')::boolean IS NOT TRUE THEN RAISE EXCEPTION 'Retry delete lock failed: %', v_res; END IF;
 
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   EXECUTE 'SET LOCAL ROLE service_role';
 
@@ -374,11 +441,16 @@ BEGIN
     RAISE EXCEPTION 'complete_project_deletion_op failed: %', v_res;
   END IF;
 
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   SELECT COUNT(*) INTO v_rem FROM public.projects WHERE id = v_proj_id;
   IF v_rem <> 0 THEN RAISE EXCEPTION 'Deleted project row still exists!'; END IF;
 
   -- 7. SEC-04 Concurrent tombstone claiming + stale worker fence + minimum interval + 2-pass grace settlement
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   UPDATE public.deleted_project_tombstones
   SET max_signature_expires_at = pg_catalog.clock_timestamp() - interval '2 minutes',
       settlement_after_at = pg_catalog.clock_timestamp() + interval '13 minutes',
@@ -414,6 +486,8 @@ BEGIN
 
   -- Immediate forced retry inside 5-minute interval MUST NOT settle (even if settlement_after_at forced)
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   UPDATE public.deleted_project_tombstones SET settlement_after_at = pg_catalog.clock_timestamp() - interval '1 minute' WHERE project_id = v_proj_id;
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   EXECUTE 'SET LOCAL ROLE service_role';
@@ -426,6 +500,8 @@ BEGIN
 
   -- Advance `last_zero_pass_at` past minimum 5-minute interval -> Pass 2 cleanly settles!
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   UPDATE public.deleted_project_tombstones SET last_zero_pass_at = pg_catalog.clock_timestamp() - interval '6 minutes' WHERE project_id = v_proj_id;
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   EXECUTE 'SET LOCAL ROLE service_role';
@@ -438,6 +514,8 @@ BEGIN
 
   -- 8. Non-admin check on authenticated RPC
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.sub', v_admin_id::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -454,6 +532,8 @@ BEGIN
 
   -- 9. SEC-17a (I1) Media Deletion Authority & SEC-17c (I2) Registration Recovery contract checks
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
@@ -483,6 +563,8 @@ BEGIN
 
   -- Service-role verification of SEC-17a/c tables and indexes
   RESET ROLE;
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
   IF to_regclass('public.media_deletion_ops') IS NULL THEN
     RAISE EXCEPTION 'public.media_deletion_ops table missing!';
   END IF;

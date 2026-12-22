@@ -354,6 +354,8 @@ function MediaPlateRow({
 export default function AdminMediaManager({ project, onRefreshProject }) {
   const fileInputRef = useRef(null)
   const activeXhrsRef = useRef(new Map())
+  const pendingVerifyRef = useRef(new Map())
+  const verifyingLockRef = useRef(new Set())
 
   const [defaultCategory, setDefaultCategory] = useState('Image')
   const [isDragging, setIsDragging] = useState(false)
@@ -412,6 +414,43 @@ export default function AdminMediaManager({ project, onRefreshProject }) {
   const executeUploadTask = useCallback(
     async (task) => {
       const { queueId, file, mediaType, replaceMediaId = '' } = task
+
+      // Phase 13.2.12: Verification-only retry when Cloudinary upload already succeeded.
+      const pendingVerify = pendingVerifyRef.current.get(queueId)
+      if (pendingVerify) {
+        if (verifyingLockRef.current.has(queueId)) return
+        verifyingLockRef.current.add(queueId)
+        updateUploadEntry(queueId, { status: 'verifying', progress: 98, error: '' })
+        try {
+          await verifyAndSaveUploadedAsset(pendingVerify)
+          pendingVerifyRef.current.delete(queueId)
+          updateUploadEntry(queueId, {
+            status: 'completed',
+            progress: 100,
+            error: '',
+            hasPendingVerification: false,
+          })
+          await onRefreshProject()
+          await refreshSignedUrls()
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Verification failed.'
+          const terminal = /expired|no longer available|incompatible|already registered|not found/i.test(msg)
+          updateUploadEntry(queueId, {
+            status: 'error',
+            error: terminal
+              ? `${msg} Automatic re-upload is blocked; check storage recovery before uploading again.`
+              : `${msg} Click Retry Verification to retry registration without re-uploading.`,
+            hasPendingVerification: !terminal,
+          })
+          if (terminal) {
+            pendingVerifyRef.current.delete(queueId)
+          }
+        } finally {
+          verifyingLockRef.current.delete(queueId)
+        }
+        return
+      }
+
       const validation = validateMediaFileSelection(file, mediaType)
       if (!validation.valid) {
         updateUploadEntry(queueId, {
@@ -426,6 +465,7 @@ export default function AdminMediaManager({ project, onRefreshProject }) {
         status: 'uploading',
         progress: 2,
         error: '',
+        hasPendingVerification: false,
       })
 
       try {
@@ -444,9 +484,7 @@ export default function AdminMediaManager({ project, onRefreshProject }) {
         })
 
         activeXhrsRef.current.delete(queueId)
-        updateUploadEntry(queueId, { status: 'verifying', progress: 98 })
-
-        await verifyAndSaveUploadedAsset({
+        const verifyPayload = {
           projectId: project.id,
           publicId: uploaded.public_id,
           draftPublicId: signedPayload.draftPublicId || '',
@@ -455,16 +493,37 @@ export default function AdminMediaManager({ project, onRefreshProject }) {
           mediaType,
           alt: project.title,
           replaceMediaId,
+        }
+        pendingVerifyRef.current.set(queueId, verifyPayload)
+        updateUploadEntry(queueId, {
+          status: 'verifying',
+          progress: 98,
+          hasPendingVerification: true,
         })
 
-        updateUploadEntry(queueId, { status: 'completed', progress: 100, error: '' })
+        verifyingLockRef.current.add(queueId)
+        try {
+          await verifyAndSaveUploadedAsset(verifyPayload)
+        } finally {
+          verifyingLockRef.current.delete(queueId)
+        }
+
+        pendingVerifyRef.current.delete(queueId)
+        updateUploadEntry(queueId, {
+          status: 'completed',
+          progress: 100,
+          error: '',
+          hasPendingVerification: false,
+        })
         await onRefreshProject()
         await refreshSignedUrls()
       } catch (err) {
         activeXhrsRef.current.delete(queueId)
         const cancelled = err?.name === 'AbortError'
+        const hasPending = pendingVerifyRef.current.has(queueId)
         updateUploadEntry(queueId, {
           status: cancelled ? 'cancelled' : 'error',
+          hasPendingVerification: hasPending,
           error: cancelled
             ? 'Upload cancelled.'
             : err instanceof Error
@@ -1008,11 +1067,12 @@ export default function AdminMediaManager({ project, onRefreshProject }) {
                     ) : (
                       <button
                         type="button"
+                        disabled={task.status === 'verifying'}
                         onClick={() => executeUploadTask(task)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 border border-ksa-orange text-ksa-orange hover:bg-ksa-orange hover:text-black font-display text-[10px] uppercase tracking-[0.14em] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 border border-ksa-orange text-ksa-orange hover:bg-ksa-orange hover:text-black disabled:opacity-50 font-display text-[10px] uppercase tracking-[0.14em] cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                        <span>Retry</span>
+                        <span>{task.hasPendingVerification ? 'Retry Verification' : 'Retry'}</span>
                       </button>
                     )}
                   </div>

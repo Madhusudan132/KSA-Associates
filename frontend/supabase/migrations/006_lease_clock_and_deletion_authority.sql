@@ -1812,7 +1812,7 @@ BEGIN
       END IF;
 
       IF p_publication_status = 'Published' AND p_final_status = 'completed' THEN
-        IF v_item_dtype <> 'upload' OR pg_catalog.position('/pub/' IN v_item_pid) = 0 THEN
+        IF v_item_dtype <> 'upload' OR pg_catalog.strpos(v_item_pid, '/pub/') = 0 THEN
           RAISE EXCEPTION 'Completed Published media rows must reference generation-scoped /pub/ upload assets.'
             USING ERRCODE = '22023';
         END IF;
@@ -3867,7 +3867,7 @@ BEGIN
      OR v_input.poster_url IS NULL OR (v_input.poster_url <> '' AND v_input.poster_url NOT LIKE 'https://res.cloudinary.com/%')
      OR v_input.cloudinary_format IS NULL OR btrim(v_input.cloudinary_format) = ''
      OR v_input.file_size_bytes IS NULL OR v_input.file_size_bytes <= 0
-     OR v_input.file_size_bytes > CASE WHEN v_auth.resource_type = 'video' THEN 104857600 ELSE 10485760 END THEN
+     OR v_input.file_size_bytes > (CASE WHEN v_auth.resource_type = 'video' THEN 104857600 ELSE 10485760 END) THEN
     RAISE EXCEPTION 'Verified media metadata mismatch.' USING ERRCODE = '22023'; END IF;
   IF EXISTS (SELECT 1 FROM public.project_media AS m WHERE m.cloudinary_asset_id = v_auth.registration_asset_id
      OR m.cloudinary_public_id IN (v_auth.public_id,v_auth.draft_public_id)
@@ -4662,7 +4662,7 @@ BEGIN
      OR v_input.poster_url IS NULL OR (v_input.poster_url <> '' AND v_input.poster_url NOT LIKE 'https://res.cloudinary.com/%')
      OR v_input.cloudinary_format IS NULL OR btrim(v_input.cloudinary_format) = ''
      OR v_input.file_size_bytes IS NULL OR v_input.file_size_bytes <= 0
-     OR v_input.file_size_bytes > CASE WHEN v_auth.resource_type = 'video' THEN 104857600 ELSE 10485760 END THEN
+     OR v_input.file_size_bytes > (CASE WHEN v_auth.resource_type = 'video' THEN 104857600 ELSE 10485760 END) THEN
     RAISE EXCEPTION 'Verified recovery media metadata does not match authorization.' USING ERRCODE = '22023';
   END IF;
 

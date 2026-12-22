@@ -186,13 +186,12 @@ DROP FUNCTION IF EXISTS public.fence_project_upload_registration(uuid, uuid, uui
 REVOKE ALL ON FUNCTION public.finalize_project_upload_registration(uuid, uuid, uuid, uuid, jsonb, boolean) FROM PUBLIC, anon, authenticated, service_role;
 DROP FUNCTION IF EXISTS public.finalize_project_upload_registration(uuid, uuid, uuid, uuid, jsonb, boolean);
 
-REVOKE ALL ON FUNCTION public.authorize_project_publication_mutation(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role;
-DROP FUNCTION IF EXISTS public.authorize_project_publication_mutation(uuid, uuid, uuid, text);
+REVOKE ALL ON FUNCTION public.authorize_project_publication_mutation(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+DROP FUNCTION IF EXISTS public.authorize_project_publication_mutation(uuid, uuid, uuid);
 
 REVOKE ALL ON FUNCTION public.mark_project_upload_registered(uuid, text, text, uuid, text, bigint, text, text, uuid) FROM PUBLIC, anon, authenticated, service_role;
 DROP FUNCTION IF EXISTS public.mark_project_upload_registered(uuid, text, text, uuid, text, bigint, text, text, uuid);
 
-REVOKE ALL ON FUNCTION public.mark_project_upload_registered(uuid, text, text, uuid) FROM PUBLIC, anon, authenticated, service_role;
 DROP FUNCTION IF EXISTS public.mark_project_upload_registered(uuid, text, text, uuid);
 
 REVOKE ALL ON FUNCTION public.reserve_project_upload_authorization(uuid, text, text, text, text, bigint, uuid) FROM PUBLIC, anon, authenticated, service_role;
