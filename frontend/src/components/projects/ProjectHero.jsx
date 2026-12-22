@@ -1,9 +1,7 @@
-import { ArrowLeft } from 'lucide-react'
-import { Link, useLocation } from 'react-router-dom'
-import { buildCloudinarySrcSet, buildCloudinaryUrl } from '../../lib/cloudinaryMedia'
+import { ArrowLeft, Maximize2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
-export default function ProjectHero({ project }) {
-  const location = useLocation()
+export default function ProjectHero({ project, onOpenLightbox = null }) {
   if (!project) return null
 
   const coverUrl = typeof project.coverImage === 'string' ? project.coverImage : project.coverImage?.url
@@ -13,16 +11,14 @@ export default function ProjectHero({ project }) {
     (typeof project.coverImage === 'object' ? project.coverImage?.width : 0) || 1600
   const coverHeight =
     (typeof project.coverImage === 'object' ? project.coverImage?.height : 0) || 1000
-
-  const devSearch =
-    import.meta.env.DEV && location.search.includes('demoPortfolio=1') ? '?demoPortfolio=1' : ''
+  const isPortrait = coverHeight > coverWidth
 
   return (
     <header className="pt-[104px] lg:pt-[124px] pb-12 sm:pb-16 border-b border-ksa-border bg-ksa-black">
       <div className="ksa-container">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-8 border-b border-ksa-border">
           <Link
-            to={`/projects${devSearch}`}
+            to="/projects"
             className="inline-flex items-center gap-2.5 font-display text-xs uppercase tracking-[0.18em] text-ksa-muted hover:text-ksa-orange transition-colors"
           >
             <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -30,14 +26,14 @@ export default function ProjectHero({ project }) {
           </Link>
 
           <div className="flex flex-wrap items-center gap-3">
-            {project.sector && (
+            {project.type && (
               <span className="font-display text-xs uppercase tracking-[0.2em] text-ksa-orange">
-                {project.sector}
+                {project.type}
               </span>
             )}
-            {project.projectStatus && (
+            {project.category && (
               <span className="font-display text-[11px] uppercase tracking-[0.18em] text-ksa-ivory border border-ksa-border px-2.5 py-1 bg-ksa-surface">
-                {project.projectStatus}
+                {project.category}
               </span>
             )}
           </div>
@@ -69,19 +65,55 @@ export default function ProjectHero({ project }) {
         </div>
 
         {coverUrl && (
-          <div className="mt-10 sm:mt-12 border border-ksa-border bg-ksa-surface overflow-hidden">
-            <img
-              src={buildCloudinaryUrl(coverUrl, { width: 1800 })}
-              srcSet={buildCloudinarySrcSet(coverUrl, [800, 1280, 1800])}
-              sizes="(min-width: 1440px) 1328px, 94vw"
-              width={coverWidth}
-              height={coverHeight}
-              alt={coverAlt}
-              loading="eager"
-              fetchPriority="high"
-              decoding="async"
-              className="w-full h-auto max-h-[76vh] object-cover block"
-            />
+          <div
+            className={`mt-10 sm:mt-12 border border-ksa-border overflow-hidden ${
+              isPortrait ? 'bg-[#080808]' : 'bg-ksa-surface'
+            }`}
+          >
+            {typeof onOpenLightbox === 'function' ? (
+              <button
+                type="button"
+                onClick={() => onOpenLightbox(0)}
+                aria-label={`Inspect ${coverAlt} in fullscreen viewer`}
+                className="group relative block w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-ksa-orange"
+              >
+                <img
+                  src={coverUrl}
+                  width={coverWidth}
+                  height={coverHeight}
+                  alt={coverAlt}
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="async"
+                  className={
+                    isPortrait
+                      ? 'ksa-hero-img-enter w-auto max-w-full max-h-[82vh] mx-auto object-contain block'
+                      : 'ksa-hero-img-enter w-full h-auto max-h-[76vh] object-cover block'
+                  }
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute top-3 right-3 inline-flex items-center justify-center w-9 h-9 bg-ksa-black/85 border border-ksa-border text-ksa-ivory opacity-85 group-hover:border-ksa-orange group-hover:text-ksa-orange transition-colors"
+                >
+                  <Maximize2 size={14} strokeWidth={1.75} />
+                </span>
+              </button>
+            ) : (
+              <img
+                src={coverUrl}
+                width={coverWidth}
+                height={coverHeight}
+                alt={coverAlt}
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
+                className={
+                  isPortrait
+                    ? 'ksa-hero-img-enter w-auto max-w-full max-h-[82vh] mx-auto object-contain block'
+                    : 'ksa-hero-img-enter w-full h-auto max-h-[76vh] object-cover block'
+                }
+              />
+            )}
           </div>
         )}
       </div>

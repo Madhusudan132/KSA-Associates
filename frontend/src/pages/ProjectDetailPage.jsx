@@ -78,8 +78,24 @@ export default function ProjectDetailPage() {
   })
 
   const lightboxItems = useMemo(() => {
-    if (!project?.media) return []
-    return project.media.filter((item) => item.type !== 'Video')
+    if (!project) return []
+    if (Array.isArray(project.media) && project.media.length > 0) {
+      return project.media.filter((item) => item.type !== 'Video')
+    }
+    if (project.coverImage?.url) {
+      return [
+        {
+          id: `${project.id}-cover`,
+          type: project.type || '3D Render',
+          url: project.coverImage.url,
+          alt: project.coverImage.alt || project.title,
+          caption: project.title,
+          width: project.coverImage.width || 1600,
+          height: project.coverImage.height || 1000,
+        },
+      ]
+    }
+    return []
   }, [project])
 
   if (loading) {
@@ -126,7 +142,10 @@ export default function ProjectDetailPage() {
 
   return (
     <article>
-      <ProjectHero project={project} />
+      <ProjectHero
+        project={project}
+        onOpenLightbox={lightboxItems.length > 0 ? (idx) => setLightboxState({ slug, index: idx }) : null}
+      />
       <ProjectMetadata project={project} />
       <ProjectGallery
         media={project.media}

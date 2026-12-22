@@ -37,13 +37,6 @@ export const contactConfig = {
   instagramUrl: envInstagram || 'https://www.instagram.com/koushalsutharandassociates/',
   location: envAddress || 'Hubli, Karnataka, India',
   isPlaceholder: !hasEnvOverrides,
-  futureIntegration: {
-    databaseTable: 'public.inquiries',
-    provider: 'supabase',
-    emailNotification: 'gmail-backend',
-    scheduledPhase: 'Phase 15',
-    enabled: false,
-  },
 }
 
 export function buildTelUrl(phone = contactConfig.phone, isPlaceholder = contactConfig.isPlaceholder) {
@@ -123,7 +116,7 @@ export const siteConfig = {
     eyebrow: '01 — Selected Work',
     title: 'Selected Work',
     subtitle:
-      'A curated index of residential and commercial commissions across architecture, interiors and visualization.',
+      'A curated collection of architectural designs, interior spaces and visualizations, reflecting our approach to form, function and detail.',
     emptyTitle: 'Selected architectural commissions are currently being documented.',
     emptyDescription:
       'As a newly established studio, published residential and commercial case studies will be added here as client approvals and site photography are finalized.',

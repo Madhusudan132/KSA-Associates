@@ -44,21 +44,76 @@ export default function HomePage() {
     }
   }, [location.hash, scrollTo])
 
-  // Restrained GSAP reveal transitions strictly scoped below the pinned hero exhibition
+  // Restrained architectural GSAP reveals strictly scoped below the pinned hero exhibition
   useEffect(() => {
     if (reducedMotion || !publicSectionsRef.current) return undefined
 
     const ctx = gsap.context(() => {
-      const revealEls = gsap.utils.toArray('[data-reveal]')
+      // Staggered group entrances (cards, paragraphs, service rows, contact channels)
+      const staggerGroups = gsap.utils.toArray('[data-reveal-stagger]')
+      staggerGroups.forEach((group) => {
+        const items = group.querySelectorAll('[data-reveal-item]')
+        if (items.length === 0) return
+        gsap.from(items, {
+          y: 18,
+          opacity: 0,
+          duration: 0.7,
+          stagger: 0.11,
+          ease: 'power3.out',
+          clearProps: 'transform,opacity',
+          scrollTrigger: {
+            trigger: group,
+            start: 'top 86%',
+            once: true,
+          },
+        })
+      })
+
+      // Single-element reveals (skip elements already managed inside a stagger group)
+      const revealEls = gsap.utils.toArray('[data-reveal]').filter(
+        (el) => !el.hasAttribute('data-reveal-item') && !el.closest('[data-reveal-stagger]')
+      )
       revealEls.forEach((el) => {
         gsap.from(el, {
           y: 18,
           opacity: 0,
-          duration: 0.6,
+          duration: 0.65,
           ease: 'power3.out',
           clearProps: 'transform,opacity',
           scrollTrigger: {
             trigger: el,
+            start: 'top 88%',
+            once: true,
+          },
+        })
+      })
+
+      // Horizontal architectural divider reveals
+      gsap.utils.toArray('[data-line-x]').forEach((line) => {
+        gsap.from(line, {
+          scaleX: 0,
+          transformOrigin: 'left center',
+          duration: 0.75,
+          ease: 'power2.out',
+          clearProps: 'transform',
+          scrollTrigger: {
+            trigger: line,
+            start: 'top 90%',
+            once: true,
+          },
+        })
+      })
+
+      // Vertical architectural divider reveals
+      gsap.utils.toArray('[data-line-y]').forEach((line) => {
+        gsap.from(line, {
+          scaleY: 0,
+          transformOrigin: 'top center',
+          duration: 0.85,
+          ease: 'power2.out',
+          clearProps: 'transform',
+          scrollTrigger: {
+            trigger: line,
             start: 'top 88%',
             once: true,
           },

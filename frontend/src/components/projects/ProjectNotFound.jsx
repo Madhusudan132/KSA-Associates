@@ -1,11 +1,7 @@
 import { ArrowLeft } from 'lucide-react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 export default function ProjectNotFound({ slug = '' }) {
-  const location = useLocation()
-  const devSearch =
-    import.meta.env.DEV && location.search.includes('demoPortfolio=1') ? '?demoPortfolio=1' : ''
-
   return (
     <section
       aria-labelledby="project-not-found-heading"
@@ -27,7 +23,7 @@ export default function ProjectNotFound({ slug = '' }) {
           </p>
 
           <div className="mt-8 pt-6 border-t border-ksa-border flex flex-wrap gap-4">
-            <Link to={`/projects${devSearch}`} className="ksa-btn-primary">
+            <Link to="/projects" className="ksa-btn-primary">
               <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>All Projects</span>
             </Link>

@@ -1,7 +1,7 @@
 import { PROJECT_SECTORS } from '../../services/projectsService'
 
 const FILTER_OPTIONS = [
-  { id: 'all', label: 'All Projects' },
+  { id: 'all', label: 'All' },
   ...PROJECT_SECTORS.map((sector) => ({ id: sector.toLowerCase(), label: sector })),
 ]
 

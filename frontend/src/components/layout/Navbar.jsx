@@ -190,10 +190,18 @@ export default function Navbar() {
       }
 
       if (isHomePage) {
-        if (sectionId === 'hero') {
-          scrollToTop()
+        const performScroll = () => {
+          if (sectionId === 'hero') {
+            scrollToTop()
+          } else {
+            scrollTo(href)
+          }
+        }
+
+        if (wasMobileOpen) {
+          requestAnimationFrame(performScroll)
         } else {
-          scrollTo(href)
+          performScroll()
         }
 
         return

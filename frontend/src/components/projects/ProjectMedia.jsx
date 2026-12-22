@@ -1,5 +1,4 @@
 import { Maximize2 } from 'lucide-react'
-import { buildCloudinarySrcSet, buildCloudinaryUrl } from '../../lib/cloudinaryMedia'
 import { TECHNICAL_MEDIA_TYPES } from '../../services/projectsService'
 import ProjectVideo from './ProjectVideo'
 
@@ -28,11 +27,7 @@ export default function ProjectMedia({ media, onOpenLightbox, lightboxIndex = -1
           className="w-full relative overflow-hidden flex items-center justify-center"
         >
           <img
-            src={buildCloudinaryUrl(media.url, { width: 1600, technical: isTechnical })}
-            srcSet={buildCloudinarySrcSet(media.url, [640, 1024, 1600], {
-              technical: isTechnical,
-            })}
-            sizes="(min-width: 1024px) 62vw, 96vw"
+            src={media.url}
             width={media.width}
             height={media.height}
             alt={media.alt}

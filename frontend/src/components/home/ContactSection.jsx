@@ -75,8 +75,8 @@ export default function ContactSection() {
                     <span>{contactSection.ctaLabel} — Not Configured</span>
                   </button>
                   <p className="text-xs text-ksa-muted max-w-md leading-relaxed">
-                    Temporary studio contact details are displayed. External actions are disabled
-                    until live studio channels and the Phase 15 enquiry workflow are activated.
+                    Temporary studio contact details are displayed. External actions activate once
+                    live studio contact details are configured in environment settings.
                   </p>
                 </div>
               )}
@@ -88,7 +88,7 @@ export default function ContactSection() {
             data-reveal=""
             className="lg:col-span-5 border border-ksa-border bg-ksa-surface p-7 sm:p-9"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-ksa-border">
+            <div className="relative flex flex-wrap items-center justify-between gap-2 pb-4">
               <p className="font-display text-[11px] uppercase tracking-[0.22em] text-ksa-orange">
                 Direct Studio Channels
               </p>
@@ -97,6 +97,11 @@ export default function ContactSection() {
                   Placeholder · Not Configured
                 </span>
               )}
+              <span
+                aria-hidden="true"
+                data-line-x=""
+                className="absolute bottom-0 left-0 right-0 h-px bg-ksa-border block"
+              />
             </div>
 
             <div className="py-4 border-b border-ksa-border">
@@ -106,8 +111,8 @@ export default function ContactSection() {
               <p className="text-sm sm:text-base font-medium text-ksa-ivory">{contact.firmName}</p>
             </div>
 
-            <ul className="divide-y divide-ksa-border">
-              <li className="py-4">
+            <ul data-reveal-stagger="" className="divide-y divide-ksa-border">
+              <li data-reveal-item="" className="py-4">
                 <span className="block font-display text-[11px] uppercase tracking-[0.2em] text-ksa-muted mb-1.5">
                   Phone
                 </span>
@@ -131,7 +136,7 @@ export default function ContactSection() {
                 )}
               </li>
 
-              <li className="py-4">
+              <li data-reveal-item="" className="py-4">
                 <span className="block font-display text-[11px] uppercase tracking-[0.2em] text-ksa-muted mb-1.5">
                   WhatsApp
                 </span>
@@ -158,7 +163,7 @@ export default function ContactSection() {
                 )}
               </li>
 
-              <li className="py-4">
+              <li data-reveal-item="" className="py-4">
                 <span className="block font-display text-[11px] uppercase tracking-[0.2em] text-ksa-muted mb-1.5">
                   Email
                 </span>
@@ -182,7 +187,7 @@ export default function ContactSection() {
                 )}
               </li>
 
-              <li className="py-4">
+              <li data-reveal-item="" className="py-4">
                 <span className="block font-display text-[11px] uppercase tracking-[0.2em] text-ksa-muted mb-1.5">
                   Instagram
                 </span>
@@ -209,7 +214,7 @@ export default function ContactSection() {
                 )}
               </li>
 
-              <li className="pt-4">
+              <li data-reveal-item="" className="pt-4">
                 <span className="block font-display text-[11px] uppercase tracking-[0.2em] text-ksa-muted mb-1.5">
                   Location
                 </span>

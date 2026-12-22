@@ -27,7 +27,12 @@ export default function AboutSection() {
             </p>
 
             {/* Tagline & Vision Rail */}
-            <div className="mt-10 pt-8 border-t border-ksa-border space-y-6">
+            <div className="mt-10 pt-8 relative space-y-6">
+              <span
+                aria-hidden="true"
+                data-line-x=""
+                className="absolute top-0 left-0 right-0 h-px bg-ksa-border block"
+              />
               <div>
                 <p className="font-display text-[11px] uppercase tracking-[0.22em] text-ksa-orange">
                   {vision.title}
@@ -37,7 +42,12 @@ export default function AboutSection() {
                 </p>
               </div>
 
-              <div className="pt-5 border-t border-ksa-border">
+              <div className="pt-5 relative">
+                <span
+                  aria-hidden="true"
+                  data-line-x=""
+                  className="absolute top-0 left-0 right-0 h-px bg-ksa-border block"
+                />
                 <p className="font-display text-lg sm:text-xl font-medium tracking-tight text-ksa-ivory">
                   {vision.highlight}
                 </p>
@@ -46,9 +56,14 @@ export default function AboutSection() {
           </div>
 
           {/* Right Editorial Narrative Column */}
-          <div className="lg:col-span-7 lg:pl-8 lg:border-l lg:border-ksa-border">
+          <div data-reveal-stagger="" className="relative lg:col-span-7 lg:pl-8">
+            <span
+              aria-hidden="true"
+              data-line-y=""
+              className="hidden lg:block absolute left-0 top-0 bottom-0 w-px bg-ksa-border"
+            />
             <p
-              data-reveal=""
+              data-reveal-item=""
               className="font-display text-xl sm:text-2xl md:text-[1.6875rem] font-normal tracking-[-0.015em] leading-[1.35] text-ksa-ivory"
             >
               {leadParagraph}
@@ -58,7 +73,7 @@ export default function AboutSection() {
               {supportingParagraphs.map((paragraph, index) => (
                 <p
                   key={index}
-                  data-reveal=""
+                  data-reveal-item=""
                   className="text-base sm:text-[17px] text-ksa-muted leading-[1.75]"
                 >
                   {paragraph}
@@ -67,7 +82,7 @@ export default function AboutSection() {
             </div>
 
             <blockquote
-              data-reveal=""
+              data-reveal-item=""
               className="mt-10 sm:mt-12 pl-6 sm:pl-8 py-2 border-l-2 border-ksa-orange"
             >
               <p className="font-display text-xl sm:text-2xl md:text-[1.625rem] font-medium tracking-[-0.02em] leading-[1.3] text-ksa-ivory">

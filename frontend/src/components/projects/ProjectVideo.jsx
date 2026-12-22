@@ -1,20 +1,14 @@
 import { useState } from 'react'
 import { Film } from 'lucide-react'
-import {
-  buildCloudinaryVideoPosterUrl,
-  buildCloudinaryVideoUrl,
-} from '../../lib/cloudinaryMedia'
 
 export default function ProjectVideo({ media }) {
   const [hasError, setHasError] = useState(false)
   if (!media) return null
 
   const ratio = media.width > 0 && media.height > 0 ? `${media.width} / ${media.height}` : '16 / 9'
-  const isPlayableSource =
-    Boolean(media.url) && !media.url.startsWith('demo://') && !hasError
-  const resolvedStreamUrl = buildCloudinaryVideoUrl(media.url)
-  const resolvedPosterUrl =
-    media.posterUrl || buildCloudinaryVideoPosterUrl(media.url, { width: 1200 })
+  const isPlayableSource = Boolean(media.url) && !hasError
+  const resolvedStreamUrl = media.url
+  const resolvedPosterUrl = media.posterUrl || ''
 
   return (
     <figure className="border border-ksa-border bg-ksa-black">
@@ -52,7 +46,7 @@ export default function ProjectVideo({ media }) {
                 Walkthrough Video Unavailable
               </p>
               <p className="mt-1.5 text-xs text-ksa-muted max-w-sm">
-                This walkthrough slot is configured for future Cloudinary video streaming.
+                This walkthrough video is not currently available.
               </p>
             </div>
           </div>

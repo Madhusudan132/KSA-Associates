@@ -43,12 +43,12 @@ export default function WhatsAppButton() {
   }`
 
   const circleBaseClasses =
-    'relative w-14 h-14 rounded-full bg-[#25D366] text-white inline-flex items-center justify-center shadow-[0_0_24px_rgba(37,211,102,0.55),0_8px_20px_rgba(0,0,0,0.45)] transition-transform duration-300 ease-out hover:scale-110 motion-reduce:transition-none motion-reduce:hover:scale-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#25D366]'
+    'relative w-14 h-14 rounded-full bg-[#25D366] text-white inline-flex items-center justify-center shadow-[0_0_20px_rgba(37,211,102,0.42),0_8px_18px_rgba(0,0,0,0.45)] transition-[transform,box-shadow] duration-300 ease-out [@media(hover:hover)]:hover:scale-[1.05] [@media(hover:hover)]:hover:shadow-[0_0_26px_rgba(37,211,102,0.55),0_10px_22px_rgba(0,0,0,0.5)] motion-reduce:transition-none motion-reduce:hover:scale-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#25D366]'
 
   const glowHalo = (
     <span
       aria-hidden="true"
-      className="pointer-events-none absolute -inset-1.5 rounded-full bg-[#25D366]/35 blur-md motion-safe:animate-pulse motion-reduce:animate-none"
+      className="pointer-events-none absolute -inset-1 rounded-full bg-[#25D366]/20"
     />
   )
 

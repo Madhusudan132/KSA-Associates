@@ -75,17 +75,24 @@ export function useDocumentMetadata({
       upsertMetaTag('name', 'description', description),
       upsertMetaTag('property', 'og:title', title),
       upsertMetaTag('property', 'og:description', description),
+      upsertMetaTag('name', 'twitter:title', title),
+      upsertMetaTag('name', 'twitter:description', description),
     ]
 
     if (robots) {
       cleanups.push(upsertMetaTag('name', 'robots', robots))
     }
 
+    const origin = getConfiguredOrigin()
     if (image) {
-      cleanups.push(upsertMetaTag('property', 'og:image', image))
+      const resolvedImage =
+        /^https?:\/\//i.test(image) ? image : origin && image.startsWith('/') ? `${origin}${image}` : ''
+      if (resolvedImage) {
+        cleanups.push(upsertMetaTag('property', 'og:image', resolvedImage))
+        cleanups.push(upsertMetaTag('name', 'twitter:image', resolvedImage))
+      }
     }
 
-    const origin = getConfiguredOrigin()
     if (origin && path) {
       const normalizedPath = path.startsWith('/') ? path : `/${path}`
       cleanups.push(upsertCanonical(`${origin}${normalizedPath}`))

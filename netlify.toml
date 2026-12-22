@@ -1,0 +1,52 @@
+# Netlify configuration for Koushal Suthar & Associates (KSA) static portfolio
+
+[build]
+  base = "frontend"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Single SPA fallback for client-side routes (/, /projects, /projects/:slug, etc.).
+# `force = false` ensures existing static files (images, GLB models, Draco decoders,
+# fonts, robots.txt, and favicons) are always served directly.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+  force = false
+
+# Baseline production security headers (no restrictive CSP until tested against Three.js/Draco).
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
+# Long-term immutable cache for Vite content-hashed JS/CSS bundles.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Never cache index.html immutably so new deployments take effect immediately.
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+# Allow timely crawler updates to robots.txt.
+[[headers]]
+  for = "/robots.txt"
+  [headers.values]
+    Cache-Control = "public, max-age=3600"
+
+# Allow manually replaceable project WebP images to refresh on future deployments
+# without applying image-cache headers to SPA HTML routes under /projects/*.
+[[headers]]
+  for = "/projects/*/*.webp"
+  [headers.values]
+    Cache-Control = "public, max-age=86400, must-revalidate"

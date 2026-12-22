@@ -77,3 +77,6 @@ venv/
 
 # Local production audit snapshots and reports
 /production-audit/
+
+# Original unoptimized project source images (excluded from git & deploy)
+/project-source-assets/

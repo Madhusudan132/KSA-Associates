@@ -11,7 +11,8 @@ export default function ProjectMetadata({ project }) {
   if (!project) return null
 
   const metaRows = [
-    project.sector ? { label: 'Sector', value: project.sector } : null,
+    project.type ? { label: 'Project Type', value: project.type } : null,
+    project.category ? { label: 'Category', value: project.category } : null,
     project.projectStatus ? { label: 'Project Status', value: project.projectStatus } : null,
     project.location ? { label: 'Location', value: project.location } : null,
     project.year ? { label: 'Year', value: project.year } : null,

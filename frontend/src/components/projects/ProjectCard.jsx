@@ -1,10 +1,8 @@
 import { ArrowUpRight } from 'lucide-react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { siteConfig } from '../../config/siteConfig'
-import { buildCloudinarySrcSet, buildCloudinaryUrl } from '../../lib/cloudinaryMedia'
 
 export default function ProjectCard({ project, featured = false }) {
-  const location = useLocation()
   if (!project) return null
 
   const coverUrl = typeof project.coverImage === 'string' ? project.coverImage : project.coverImage?.url
@@ -14,16 +12,18 @@ export default function ProjectCard({ project, featured = false }) {
     (typeof project.coverImage === 'object' ? project.coverImage?.width : 0) || 1600
   const coverHeight =
     (typeof project.coverImage === 'object' ? project.coverImage?.height : 0) || 1000
+  const coverObjectPosition =
+    (typeof project.coverImage === 'object' ? project.coverImage?.objectPosition : '') ||
+    'center center'
 
-  const metaParts = [project.sector || project.category, project.location, project.year].filter(Boolean)
-  const devSearch =
-    import.meta.env.DEV && location.search.includes('demoPortfolio=1') ? '?demoPortfolio=1' : ''
-  const targetTo = `/projects/${project.slug}${devSearch}`
+  const projectTypeLabel = project.type || project.category || project.sector
+  const metaParts = [projectTypeLabel, project.location].filter(Boolean)
+  const targetTo = `/projects/${project.slug}`
 
   return (
     <article
-      data-reveal=""
-      className={`group border border-ksa-border bg-ksa-black flex flex-col justify-between ${
+      data-reveal-item=""
+      className={`group border border-ksa-border bg-ksa-black flex flex-col justify-between transition-colors duration-300 [@media(hover:hover)]:hover:border-ksa-muted/60 ${
         featured ? 'lg:col-span-2 lg:grid lg:grid-cols-12' : ''
       }`}
     >
@@ -37,15 +37,14 @@ export default function ProjectCard({ project, featured = false }) {
         <div className={featured ? 'aspect-[16/10] w-full h-full' : 'aspect-[4/3] w-full'}>
           {coverUrl ? (
             <img
-              src={buildCloudinaryUrl(coverUrl, { width: featured ? 1400 : 960 })}
-              srcSet={buildCloudinarySrcSet(coverUrl, [640, 1024, 1600])}
-              sizes={featured ? '(min-width: 1024px) 58vw, 100vw' : '(min-width: 1024px) 46vw, 100vw'}
+              src={coverUrl}
               width={coverWidth}
               height={coverHeight}
               alt={coverAlt}
               loading={featured ? 'eager' : 'lazy'}
               decoding={featured ? 'sync' : 'async'}
-              className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+              style={{ objectPosition: coverObjectPosition }}
+              className="w-full h-full object-cover transition-transform duration-[420ms] ease-out [@media(hover:hover)]:group-hover:scale-[1.045] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center p-8 text-center">
@@ -81,7 +80,7 @@ export default function ProjectCard({ project, featured = false }) {
               featured ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
             }`}
           >
-            <Link to={targetTo} className="hover:text-ksa-orange transition-colors">
+            <Link to={targetTo} className="ksa-title-underline hover:text-ksa-orange">
               {project.title}
             </Link>
           </h3>
@@ -96,10 +95,15 @@ export default function ProjectCard({ project, featured = false }) {
         <div className="pt-4 border-t border-ksa-border flex items-center justify-between">
           <Link
             to={targetTo}
-            className="inline-flex items-center gap-2 font-display text-xs uppercase tracking-[0.18em] text-ksa-ivory group-hover:text-ksa-orange transition-colors"
+            className="inline-flex items-center gap-2 font-display text-xs uppercase tracking-[0.18em] text-ksa-ivory transition-colors duration-300 group-hover:text-ksa-orange"
           >
             <span>{siteConfig.selectedWork.viewProjectLabel}</span>
-            <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />
+            <ArrowUpRight
+              size={14}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="transition-transform duration-300 ease-out [@media(hover:hover)]:group-hover:translate-x-[3px] [@media(hover:hover)]:group-hover:-translate-y-[3px] motion-reduce:transition-none"
+            />
           </Link>
         </div>
       </div>

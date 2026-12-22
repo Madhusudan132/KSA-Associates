@@ -25,18 +25,23 @@ export default function ServicesSection() {
           description="Integrated architectural, interior, visualization and technical execution capabilities tailored to each site and brief."
         />
 
-        <div className="divide-y divide-ksa-border border-b border-ksa-border">
+        <div data-reveal-stagger="" className="divide-y divide-ksa-border border-b border-ksa-border">
           {siteConfig.services.map((service) => (
             <div
               key={service.slug}
               id={`services-${service.slug}`}
-              data-reveal=""
-              className="ksa-section-anchor group relative py-8 sm:py-10 lg:py-11 px-2 sm:px-4 flex flex-col gap-5 lg:grid lg:grid-cols-[56px_200px_minmax(0,0.9fr)_minmax(0,1.35fr)_44px] xl:grid-cols-[72px_240px_minmax(0,0.9fr)_minmax(0,1.35fr)_44px] lg:gap-6 xl:gap-8 lg:items-center transition-colors duration-200 hover:bg-ksa-black/60 focus-within:bg-ksa-black/60"
+              data-reveal-item=""
+              className="ksa-section-anchor group relative py-8 sm:py-10 lg:py-11 px-2 sm:px-4 flex flex-col gap-5 lg:grid lg:grid-cols-[56px_200px_minmax(0,0.9fr)_minmax(0,1.35fr)_44px] xl:grid-cols-[72px_240px_minmax(0,0.9fr)_minmax(0,1.35fr)_44px] lg:gap-6 xl:gap-8 lg:items-center transition-colors duration-300 [@media(hover:hover)]:hover:bg-ksa-black/60 focus-within:bg-ksa-black/60"
             >
               {/* Subtle vertical orange hover/focus rule */}
               <span
                 aria-hidden="true"
-                className="absolute left-0 top-0 bottom-0 w-[2px] bg-ksa-orange origin-top scale-y-0 group-hover:scale-y-100 group-focus-within:scale-y-100 transition-transform duration-200"
+                className="absolute left-0 top-0 bottom-0 w-[2px] bg-ksa-orange origin-top scale-y-0 [@media(hover:hover)]:group-hover:scale-y-100 group-focus-within:scale-y-100 transition-transform duration-300 ease-out"
+              />
+              {/* Subtle horizontal orange divider sweep */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-0 right-0 bottom-0 h-px bg-ksa-orange/70 origin-left scale-x-0 [@media(hover:hover)]:group-hover:scale-x-100 group-focus-within:scale-x-100 transition-transform duration-350 ease-out"
               />
 
               <div className="order-1 lg:order-none">
@@ -74,9 +79,14 @@ export default function ServicesSection() {
                   href="#contact"
                   onClick={handleInquiryClick}
                   aria-label={`Inquire about ${service.title}`}
-                  className="inline-flex items-center justify-center w-10 h-10 border border-ksa-border text-ksa-muted hover:border-ksa-orange hover:text-ksa-orange focus-visible:border-ksa-orange focus-visible:text-ksa-orange transition-colors"
+                  className="inline-flex items-center justify-center w-10 h-10 border border-ksa-border text-ksa-muted transition-colors duration-300 hover:border-ksa-orange hover:text-ksa-orange focus-visible:border-ksa-orange focus-visible:text-ksa-orange"
                 >
-                  <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <ArrowUpRight
+                    size={16}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="transition-transform duration-300 ease-out [@media(hover:hover)]:group-hover:translate-x-[3px] [@media(hover:hover)]:group-hover:-translate-y-[3px] motion-reduce:transition-none"
+                  />
                 </a>
               </div>
             </div>

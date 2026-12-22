@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { useSmoothScroll } from '../../hooks/useSmoothScroll'
-import { buildCloudinaryUrl } from '../../lib/cloudinaryMedia'
 import { TECHNICAL_MEDIA_TYPES } from '../../services/projectsService'
 
 const ZOOM_STEPS = [1, 1.5, 2.25]
@@ -130,7 +129,7 @@ export default function MediaLightbox({ items = [], activeIndex = -1, onClose, o
       role="dialog"
       aria-modal="true"
       aria-label={`Fullscreen viewer: ${currentItem.alt || currentItem.type}`}
-      className="fixed inset-0 z-[70] bg-black flex flex-col justify-between select-none"
+      className="ksa-lightbox-enter fixed inset-0 z-[70] bg-black flex flex-col justify-between select-none"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
@@ -206,11 +205,14 @@ export default function MediaLightbox({ items = [], activeIndex = -1, onClose, o
           style={{ transform: `scale(${zoomScale})` }}
         >
           <img
-            src={buildCloudinaryUrl(currentItem.url, { width: 2200, technical: isTechnical })}
+            key={currentItem.id || currentItem.url}
+            src={currentItem.url}
             width={currentItem.width}
             height={currentItem.height}
             alt={currentItem.alt}
-            className="max-h-[74vh] max-w-[90vw] sm:max-w-[80vw] w-auto h-auto object-contain block"
+            loading="lazy"
+            decoding="async"
+            className="ksa-lightbox-enter max-h-[74vh] max-w-[90vw] sm:max-w-[80vw] w-auto h-auto object-contain block"
           />
         </div>
 
