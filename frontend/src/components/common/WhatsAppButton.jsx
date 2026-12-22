@@ -36,7 +36,7 @@ export default function WhatsAppButton() {
 
   const hiddenDuringExhibition = isHomePage && heroActive
 
-  const sharedWrapperClasses = `fixed bottom-[calc(env(safe-area-inset-bottom,0px)+5.25rem)] right-5 sm:bottom-[calc(env(safe-area-inset-bottom,0px)+4.75rem)] sm:right-6 z-40 w-14 h-14 transition-all duration-300 ease-out motion-reduce:transition-none ${
+  const sharedWrapperClasses = `fixed bottom-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] right-5 sm:bottom-6 sm:right-6 z-40 w-14 h-14 transition-all duration-300 ease-out motion-reduce:transition-none ${
     hiddenDuringExhibition
       ? 'opacity-0 translate-y-3 pointer-events-none motion-reduce:translate-y-0'
       : 'opacity-100 translate-y-0 pointer-events-auto'

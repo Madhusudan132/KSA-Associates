@@ -4,10 +4,14 @@ import { siteConfig } from '../config/siteConfig'
 const DEFAULT_TITLE = `${siteConfig.brand.name} (${siteConfig.brand.shortName}) | ${siteConfig.brand.subtitle}`
 const DEFAULT_DESCRIPTION = siteConfig.about.paragraphs[0]
 
+const DEFAULT_SITE_URL = 'https://ksa-associates.pages.dev'
+
 function getConfiguredOrigin() {
   const raw = import.meta.env.VITE_SITE_URL
-  if (typeof raw !== 'string') return ''
-  return raw.trim().replace(/\/+$/, '')
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.trim().replace(/\/+$/, '')
+  }
+  return DEFAULT_SITE_URL
 }
 
 function upsertMetaTag(attrName, attrValue, content) {
@@ -95,7 +99,9 @@ export function useDocumentMetadata({
 
     if (origin && path) {
       const normalizedPath = path.startsWith('/') ? path : `/${path}`
-      cleanups.push(upsertCanonical(`${origin}${normalizedPath}`))
+      const canonicalUrl = `${origin}${normalizedPath}`
+      cleanups.push(upsertCanonical(canonicalUrl))
+      cleanups.push(upsertMetaTag('property', 'og:url', canonicalUrl))
     }
 
     return () => {
