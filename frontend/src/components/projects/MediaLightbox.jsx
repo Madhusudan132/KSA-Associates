@@ -17,17 +17,20 @@ export default function MediaLightbox({ items = [], activeIndex = -1, onClose, o
   const [zoomIdx, setZoomIdx] = useState(0)
   const { lockScroll, unlockScroll } = useSmoothScroll()
 
+  const canGoPrev = activeIndex > 0
+  const canGoNext = items.length > 0 && activeIndex < items.length - 1
+
   const goPrev = useCallback(() => {
-    if (!items.length) return
+    if (!canGoPrev) return
     setZoomIdx(0)
-    onNavigate((activeIndex - 1 + items.length) % items.length)
-  }, [activeIndex, items.length, onNavigate])
+    onNavigate(activeIndex - 1)
+  }, [activeIndex, canGoPrev, onNavigate])
 
   const goNext = useCallback(() => {
-    if (!items.length) return
+    if (!canGoNext) return
     setZoomIdx(0)
-    onNavigate((activeIndex + 1) % items.length)
-  }, [activeIndex, items.length, onNavigate])
+    onNavigate(activeIndex + 1)
+  }, [activeIndex, canGoNext, onNavigate])
 
   const handleClose = useCallback(() => {
     setZoomIdx(0)
@@ -191,8 +194,9 @@ export default function MediaLightbox({ items = [], activeIndex = -1, onClose, o
           <button
             type="button"
             onClick={goPrev}
+            disabled={!canGoPrev}
             aria-label="Previous plate"
-            className="hidden sm:inline-flex fixed left-4 lg:left-7 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center justify-center bg-ksa-black/90 border border-ksa-border text-ksa-ivory hover:border-ksa-orange hover:text-ksa-orange transition-colors cursor-pointer"
+            className="hidden sm:inline-flex fixed left-4 lg:left-7 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center justify-center bg-ksa-black/90 border border-ksa-border text-ksa-ivory hover:border-ksa-orange hover:text-ksa-orange transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:border-ksa-border disabled:hover:text-ksa-ivory"
           >
             <ChevronLeft size={20} strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -220,8 +224,9 @@ export default function MediaLightbox({ items = [], activeIndex = -1, onClose, o
           <button
             type="button"
             onClick={goNext}
+            disabled={!canGoNext}
             aria-label="Next plate"
-            className="hidden sm:inline-flex fixed right-4 lg:right-7 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center justify-center bg-ksa-black/90 border border-ksa-border text-ksa-ivory hover:border-ksa-orange hover:text-ksa-orange transition-colors cursor-pointer"
+            className="hidden sm:inline-flex fixed right-4 lg:right-7 top-1/2 -translate-y-1/2 z-10 w-11 h-11 items-center justify-center bg-ksa-black/90 border border-ksa-border text-ksa-ivory hover:border-ksa-orange hover:text-ksa-orange transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:border-ksa-border disabled:hover:text-ksa-ivory"
           >
             <ChevronRight size={20} strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -239,16 +244,18 @@ export default function MediaLightbox({ items = [], activeIndex = -1, onClose, o
             <button
               type="button"
               onClick={goPrev}
+              disabled={!canGoPrev}
               aria-label="Previous plate"
-              className="w-9 h-9 inline-flex items-center justify-center border border-ksa-border text-ksa-ivory"
+              className="w-9 h-9 inline-flex items-center justify-center border border-ksa-border text-ksa-ivory cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
             >
               <ChevronLeft size={16} aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={goNext}
+              disabled={!canGoNext}
               aria-label="Next plate"
-              className="w-9 h-9 inline-flex items-center justify-center border border-ksa-border text-ksa-ivory"
+              className="w-9 h-9 inline-flex items-center justify-center border border-ksa-border text-ksa-ivory cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
             >
               <ChevronRight size={16} aria-hidden="true" />
             </button>

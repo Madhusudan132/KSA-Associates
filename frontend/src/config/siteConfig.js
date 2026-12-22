@@ -17,26 +17,24 @@ const envInstagram = cleanEnv(import.meta.env.VITE_INSTAGRAM_URL)
 const envInstagramUsername = cleanEnv(import.meta.env.VITE_INSTAGRAM_USERNAME)
 const envAddress = cleanEnv(import.meta.env.VITE_OFFICE_ADDRESS)
 
-const hasEnvOverrides = Boolean(
-  envEmail || envPhone || envWhatsApp || envInstagram || envInstagramUsername || envAddress
-)
+const resolvedPhone = envPhone || '+91 9663818621'
+const resolvedWhatsApp = sanitizePhoneDigits(envWhatsApp || '+91 9663818621')
 
 /**
- * Centralized temporary/production contact configuration.
- * Keep `isPlaceholder: true` while displaying demo/placeholder channels.
- * See `CONTACT_SETUP.md` before activating live studio channels.
+ * Centralized public studio contact configuration.
+ * Works out-of-the-box on static hosting without local `.env` files.
  */
 export const contactConfig = {
   firmName: 'Koushal Suthar & Associates',
-  phone: envPhone || '+91 9663818621',
-  whatsappNumber: sanitizePhoneDigits(envWhatsApp),
-  whatsappDisplay: sanitizePhoneDigits(envWhatsApp) ? envWhatsApp : '+91 9663818621',
+  phone: resolvedPhone,
+  whatsappNumber: resolvedWhatsApp,
+  whatsappDisplay: envWhatsApp && sanitizePhoneDigits(envWhatsApp) ? envWhatsApp : '+91 9663818621',
   whatsappPrefilledMessage: DEFAULT_WHATSAPP_MESSAGE,
   email: envEmail || 'koushalsutharandassociates@gmail.com',
   instagramUsername: envInstagramUsername || '@koushalsutharandassociates',
   instagramUrl: envInstagram || 'https://www.instagram.com/koushalsutharandassociates/',
   location: envAddress || 'Hubli, Karnataka, India',
-  isPlaceholder: !hasEnvOverrides,
+  isPlaceholder: false,
 }
 
 export function buildTelUrl(phone = contactConfig.phone, isPlaceholder = contactConfig.isPlaceholder) {

@@ -238,8 +238,8 @@ export default function Footer() {
           </div>
         </div>
 
-        {/* Bottom Copyright & Back-to-Top Row (extra bottom clearance for floating WhatsApp button) */}
-        <div className="pt-6 pb-24 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-ksa-muted">
+        {/* Bottom Copyright & Back-to-Top Row */}
+        <div className="pt-6 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] sm:pb-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-ksa-muted">
           <p>
             &copy; {siteConfig.brand.copyrightYear} {siteConfig.brand.name}. All rights reserved.
           </p>

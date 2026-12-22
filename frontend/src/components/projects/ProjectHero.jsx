@@ -65,18 +65,37 @@ export default function ProjectHero({ project, onOpenLightbox = null }) {
         </div>
 
         {coverUrl && (
-          <div
-            className={`mt-10 sm:mt-12 border border-ksa-border overflow-hidden ${
-              isPortrait ? 'bg-[#080808]' : 'bg-ksa-surface'
-            }`}
-          >
-            {typeof onOpenLightbox === 'function' ? (
-              <button
-                type="button"
-                onClick={() => onOpenLightbox(0)}
-                aria-label={`Inspect ${coverAlt} in fullscreen viewer`}
-                className="group relative block w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-ksa-orange"
-              >
+          <div className="mt-10 sm:mt-12 flex justify-center">
+            <div className="w-fit max-w-full border border-ksa-border bg-ksa-surface overflow-hidden">
+              {typeof onOpenLightbox === 'function' ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenLightbox(0)}
+                  aria-label={`Inspect ${coverAlt} in fullscreen viewer`}
+                  className="group relative block cursor-zoom-in focus-visible:outline-2 focus-visible:outline-ksa-orange"
+                >
+                  <img
+                    src={coverUrl}
+                    width={coverWidth}
+                    height={coverHeight}
+                    alt={coverAlt}
+                    loading="eager"
+                    fetchPriority="high"
+                    decoding="async"
+                    className={
+                      isPortrait
+                        ? 'ksa-hero-img-enter block w-auto h-auto max-w-[min(100%,560px)] max-h-[75vh] object-contain'
+                        : 'ksa-hero-img-enter block w-auto h-auto max-w-full lg:max-w-[1200px] max-h-[60vh] md:max-h-[65vh] lg:max-h-[70vh] object-contain'
+                    }
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-3 right-3 inline-flex items-center justify-center w-9 h-9 bg-ksa-black/85 border border-ksa-border text-ksa-ivory opacity-85 group-hover:border-ksa-orange group-hover:text-ksa-orange transition-colors"
+                  >
+                    <Maximize2 size={14} strokeWidth={1.75} />
+                  </span>
+                </button>
+              ) : (
                 <img
                   src={coverUrl}
                   width={coverWidth}
@@ -87,33 +106,12 @@ export default function ProjectHero({ project, onOpenLightbox = null }) {
                   decoding="async"
                   className={
                     isPortrait
-                      ? 'ksa-hero-img-enter w-auto max-w-full max-h-[82vh] mx-auto object-contain block'
-                      : 'ksa-hero-img-enter w-full h-auto max-h-[76vh] object-cover block'
+                      ? 'ksa-hero-img-enter block w-auto h-auto max-w-[min(100%,560px)] max-h-[75vh] object-contain'
+                      : 'ksa-hero-img-enter block w-auto h-auto max-w-full lg:max-w-[1200px] max-h-[60vh] md:max-h-[65vh] lg:max-h-[70vh] object-contain'
                   }
                 />
-                <span
-                  aria-hidden="true"
-                  className="absolute top-3 right-3 inline-flex items-center justify-center w-9 h-9 bg-ksa-black/85 border border-ksa-border text-ksa-ivory opacity-85 group-hover:border-ksa-orange group-hover:text-ksa-orange transition-colors"
-                >
-                  <Maximize2 size={14} strokeWidth={1.75} />
-                </span>
-              </button>
-            ) : (
-              <img
-                src={coverUrl}
-                width={coverWidth}
-                height={coverHeight}
-                alt={coverAlt}
-                loading="eager"
-                fetchPriority="high"
-                decoding="async"
-                className={
-                  isPortrait
-                    ? 'ksa-hero-img-enter w-auto max-w-full max-h-[82vh] mx-auto object-contain block'
-                    : 'ksa-hero-img-enter w-full h-auto max-h-[76vh] object-cover block'
-                }
-              />
-            )}
+              )}
+            </div>
           </div>
         )}
       </div>
